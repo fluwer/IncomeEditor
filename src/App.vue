@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onMounted, ref, watch } from 'vue'
-import { darkTheme, NConfigProvider, type GlobalThemeOverrides } from 'naive-ui'
+import { darkTheme, dateRuRU, NConfigProvider, ruRU, type GlobalThemeOverrides } from 'naive-ui'
+import { clearDraft, stashDraft, takeDraft } from './api/draftBuffer'
 import { localRepository } from './api/localRepository'
 import { newId } from './core/ids'
 import { createEmptyProject } from './core/model'
@@ -54,6 +55,12 @@ function openFile(file: ProjectFile) {
 async function openProject(id: string) {
   try {
     const file = await localRepository.load(id)
+    // правки, не успевшие попасть в IndexedDB перед закрытием страницы
+    const draft = takeDraft(id)
+    if (file && draft) {
+      file.doc = draft
+      await localRepository.save(file)
+    }
     if (file) return openFile(file)
     // ключ пришёл извне (например, от бэкенда) — создаём проект с этим ключом
     await createProject('', id)
@@ -113,7 +120,10 @@ async function save() {
   clearTimeout(saveTimer)
   if (!opened.value) return
   try {
-    await localRepository.save(toFile())
+    const file = toFile()
+    await localRepository.save(file)
+    // буфер больше не нужен, если с тех пор документ не менялся
+    if (JSON.stringify(project.doc) === JSON.stringify(file.doc)) clearDraft(file.doc.id)
   } catch (e) {
     notify.error(`Не удалось сохранить проект: ${(e as Error).message}`)
   }
@@ -122,11 +132,18 @@ watch(
   () => [project.doc, project.assets],
   () => {
     clearTimeout(saveTimer)
-    saveTimer = setTimeout(save, 800)
+    saveTimer = setTimeout(save, 300)
   },
   { deep: true },
 )
-window.addEventListener('beforeunload', () => void save())
+// при уходе со страницы: синхронно в аварийный буфер и сразу же в IndexedDB
+function flush() {
+  if (!opened.value) return
+  stashDraft(project.doc)
+  void save()
+}
+window.addEventListener('pagehide', flush)
+document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush())
 
 onMounted(() => {
   const params = new URLSearchParams(location.search || location.hash.replace(/^#/, ''))
@@ -136,7 +153,13 @@ onMounted(() => {
 </script>
 
 <template>
-  <n-config-provider :theme="darkTheme" :theme-overrides="theme" class="app">
+  <n-config-provider
+    :theme="darkTheme"
+    :theme-overrides="theme"
+    :locale="ruRU"
+    :date-locale="dateRuRU"
+    class="app"
+  >
     <StartScreen v-if="!opened" @open="openProject" @create="createProject" @import="importProject" />
     <template v-else>
       <TopBar @menu="onMenu" />

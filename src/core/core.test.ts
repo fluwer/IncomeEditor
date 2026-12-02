@@ -68,6 +68,31 @@ describe('комнаты', () => {
     cmd.scaleFloor(doc, 1, { x: 0, y: 0 }, 2, 2)
     expect(area(a.vertices)).toBeCloseTo(4.9 * 6 * 4)
   })
+
+  it('калибровка масштабирует план: по стене (обе оси), затем поправка по Y', () => {
+    const doc = createEmptyProject('p', 'Тест')
+    doc.floors[3].plan = {
+      assetId: 'img',
+      widthPx: 1000,
+      heightPx: 600,
+      metersPerPixel: 0.01,
+      scaleY: 1,
+      x: 0,
+      y: 0,
+      rotation: 0,
+      opacity: 0.35,
+      calibrated: false,
+    }
+    // стена 8 м по плану, реально 6.4 м
+    cmd.scaleFloor(doc, 3, { x: 0, y: 0 }, 0.8, 0.8)
+    const plan = doc.floors[3].plan!
+    expect(plan.metersPerPixel).toBeCloseTo(0.008)
+    expect(plan.scaleY).toBeCloseTo(1)
+    // вторая стена 3.2 м по плану, реально 3.6 м
+    cmd.scaleFloor(doc, 3, { x: 0, y: 0 }, 1, 1.125)
+    expect(plan.metersPerPixel).toBeCloseTo(0.008)
+    expect(plan.heightPx * plan.metersPerPixel * plan.scaleY).toBeCloseTo(5.4)
+  })
 })
 
 describe('проёмы', () => {

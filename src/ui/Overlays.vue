@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { NButton, NDropdown, NInputNumber, NModal } from 'naive-ui'
+import { NButton, NDropdown, NInput, NModal } from 'naive-ui'
 import { closeMenu, closePrompt, menuState, promptState } from './services'
 
 const options = () =>
@@ -12,11 +12,29 @@ function onSelect(key: number) {
   o?.action()
 }
 
-const input = ref<InstanceType<typeof NInputNumber> | null>(null)
+const input = ref<InstanceType<typeof NInput> | null>(null)
+const text = ref('')
+const error = ref('')
+
 watch(
   () => promptState.open,
-  (open) => open && setTimeout(() => input.value?.focus(), 50),
+  (open) => {
+    if (!open) return
+    text.value = promptState.value === null ? '' : String(promptState.value)
+    error.value = ''
+  },
 )
+
+/** число с точкой или запятой, как в Unity-версии */
+function apply() {
+  const raw = text.value.trim().replace(',', '.')
+  const value = Number(raw)
+  if (!raw || !Number.isFinite(value) || value <= 0) {
+    error.value = 'Введите положительное число, например 3.45'
+    return
+  }
+  closePrompt(value)
+}
 </script>
 
 <template>
@@ -38,20 +56,21 @@ watch(
     style="width: 380px"
     :mask-closable="false"
     @close="closePrompt(null)"
+    @after-enter="input?.focus()"
   >
     <div class="prompt">
       <div>{{ promptState.label }}</div>
-      <n-input-number
+      <n-input
         ref="input"
-        v-model:value="promptState.value"
-        :min="0"
-        :precision="3"
-        :show-button="false"
-        @keyup.enter="closePrompt(promptState.value)"
+        v-model:value="text"
+        placeholder="например, 3.45"
+        :status="error ? 'error' : undefined"
+        @keydown.enter.prevent="apply"
       />
+      <div v-if="error" class="error">{{ error }}</div>
       <div class="buttons">
         <n-button @click="closePrompt(null)">Пропустить</n-button>
-        <n-button type="primary" @click="closePrompt(promptState.value)">Применить</n-button>
+        <n-button type="primary" @click="apply">Применить</n-button>
       </div>
     </div>
   </n-modal>
@@ -62,6 +81,10 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.error {
+  color: #f87171;
+  font-size: 12px;
 }
 .buttons {
   display: flex;

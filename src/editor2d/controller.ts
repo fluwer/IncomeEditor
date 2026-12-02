@@ -13,7 +13,7 @@ import { findItem, findPipe, findRoom, outlineOf, roomAt, roomsOnFloor } from '.
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { notify } from '../ui/notify'
-import { closeMenu, openMenu, promptNumber, type MenuOption } from '../ui/services'
+import { closeMenu, openMenu, promptNumber, promptState, type MenuOption } from '../ui/services'
 
 /** порог выравнивания вершин по осям, px */
 const ALIGN_PX = 8
@@ -71,6 +71,8 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
   let downScreen = { x: 0, y: 0 }
   /** комнаты, нарисованные в текущем сеансе прямоугольника (ПКМ удаляет последнюю) */
   let sessionRooms: Id[] = []
+  /** первая стена откалибрована, на третьей точке спросим длину второй */
+  let awaitingSecondWall = false
 
   const doc = () => project.doc
   const px = () => 1 / editor.camera.zoom
@@ -116,7 +118,12 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     if (pts.length && dist(pts[pts.length - 1], p) < 1e-6) return
     pts.push(p)
     const plan = doc().floors[editor.floor].plan
-    if (plan && !plan.calibrated && (pts.length === 2 || pts.length === 3)) await calibrate(pts.length - 1)
+    if (!plan) return
+    if (pts.length === 2 && !plan.calibrated) await calibrate(1)
+    else if (pts.length === 3 && awaitingSecondWall) {
+      awaitingSecondWall = false
+      await calibrate(2)
+    }
   }
 
   /** Калибровка масштаба по стене, как в Unity: первая стена — общий масштаб, вторая — поправка по Y */
@@ -140,7 +147,11 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
         }
         d.floors[floor].plan!.calibrated = true
       })
-      if (real && real > 0) notify.success('Масштаб плана установлен')
+      if (real && real > 0) {
+        // вторая стена (на третьей точке) уточняет масштаб по Y
+        awaitingSecondWall = true
+        notify.success('Масштаб плана установлен')
+      }
       return
     }
 
@@ -169,6 +180,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     const pts = [...editor.drawPoints]
     const room = project.run((d) => cmd.createRoom(d, floor, pts))
     if (!room) return
+    awaitingSecondWall = false
     editor.drawPoints = []
     editor.selection = { kind: 'room', id: room.id }
     if (room.kind === 'outline') notify.info('Первый контур этажа стал холстом — внешним контуром со стенами')
@@ -203,6 +215,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
   }
 
   function cancelDrawing() {
+    awaitingSecondWall = false
     editor.resetModes()
     sessionRooms = []
   }
@@ -620,7 +633,8 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
   }
 
   function onKeyDown(e: KeyboardEvent) {
-    if (isTyping(e) || editor.view !== '2d') return
+    // пока открыт диалог, горячие клавиши холста не работают (Enter в диалоге ≠ «сомкнуть контур»)
+    if (isTyping(e) || promptState.open || editor.view !== '2d') return
     const ctrl = e.ctrlKey || e.metaKey
     const code = e.code
     if (ctrl && code === 'KeyZ') {

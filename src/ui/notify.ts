@@ -1,7 +1,7 @@
-import { createDiscreteApi, darkTheme } from 'naive-ui'
+import { createDiscreteApi, darkTheme, ruRU } from 'naive-ui'
 
 const { message } = createDiscreteApi(['message'], {
-  configProviderProps: { theme: darkTheme },
+  configProviderProps: { theme: darkTheme, locale: ruRU },
   messageProviderProps: { placement: 'bottom', duration: 4000, max: 4 },
 })
 
