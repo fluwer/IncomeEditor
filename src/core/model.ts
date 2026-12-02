@@ -1,0 +1,146 @@
+// Документ проекта: чистые сериализуемые данные. Рендер 2D/3D — производная от них.
+// Все координаты — в метрах, ось Y направлена вниз (как на экране и на картинке плана).
+
+export type Id = string
+
+export interface Vec2 {
+  x: number
+  y: number
+}
+
+export interface Vertex extends Vec2 {
+  id: Id
+}
+
+/** outline — «холст» этажа: внешний контур квартиры вместе со стенами */
+export type RoomKind = 'outline' | 'room'
+
+export interface Room {
+  id: Id
+  floor: number
+  kind: RoomKind
+  name: string
+  color: string
+  /** полигон, нормализованный по часовой стрелке (на экране) */
+  vertices: Vertex[]
+}
+
+/** Подложка-план этажа. Картинка лежит в assets по assetId. */
+export interface PlanImage {
+  assetId: Id
+  widthPx: number
+  heightPx: number
+  /** метров на пиксель картинки */
+  metersPerPixel: number
+  /** дополнительная поправка по оси Y картинки (калибровка по второй стене) */
+  scaleY: number
+  /** центр картинки в мире */
+  x: number
+  y: number
+  /** градусы, по часовой стрелке */
+  rotation: number
+  opacity: number
+  calibrated: boolean
+}
+
+export interface Floor {
+  index: number
+  /** высота потолков, м */
+  ceilingHeight: number
+  plan: PlanImage | null
+}
+
+/** Ребро комнаты задаётся парой соседних вершин v1 → v2 */
+export interface EdgeRef {
+  roomId: Id
+  v1: Id
+  v2: Id
+}
+
+export interface Door {
+  id: Id
+  floor: number
+  /** ширина проёма, м */
+  width: number
+  /** основное ребро; t — положение центра проёма вдоль ребра (0..1) */
+  a: EdgeRef & { t: number }
+  /** парное ребро соседней комнаты; центр на нём — проекция центра на ребре a */
+  b: EdgeRef
+}
+
+export type WaterKind = 'cold' | 'hot' | 'recirc'
+export const WATER_KINDS: WaterKind[] = ['cold', 'hot', 'recirc']
+
+export interface Item {
+  id: Id
+  floor: number
+  roomId: Id
+  /** ключ каталога */
+  type: string
+  name: string
+  /** центр прибора */
+  x: number
+  y: number
+  /** градусы, по часовой стрелке */
+  rotation: number
+  /** высота подключения над полом, см */
+  heightCm: number
+  builtIn: boolean
+  installation: boolean
+  sharedRoute: boolean
+  diameters: Partial<Record<WaterKind, number>>
+}
+
+/**
+ * Труба от потребителя к коллектору или от коллектора к точке подключения (УВВ, ГВС, РГВС).
+ * Точки трассы — промежуточные, концы берутся из позиций приборов.
+ */
+export interface Pipe {
+  id: Id
+  from: Id
+  to: Id
+  kind: WaterKind
+  points: Vec2[]
+  /** для межэтажной трубы: стояк у источника (from) или у назначения (to) */
+  riserAtSource: boolean
+  /** трасса построена автоматически и перестраивается при перемещении приборов */
+  auto: boolean
+}
+
+export interface ProjectSettings {
+  autoRoute: boolean
+  riserAtSource: boolean
+}
+
+export interface ProjectDoc {
+  version: 1
+  id: Id
+  name: string
+  floors: Floor[]
+  rooms: Room[]
+  doors: Door[]
+  items: Item[]
+  pipes: Pipe[]
+  settings: ProjectSettings
+}
+
+export const FLOOR_COUNT = 5
+export const DEFAULT_CEILING_HEIGHT = 2.5
+
+export function createEmptyProject(id: Id, name: string): ProjectDoc {
+  return {
+    version: 1,
+    id,
+    name,
+    floors: Array.from({ length: FLOOR_COUNT }, (_, index) => ({
+      index,
+      ceilingHeight: DEFAULT_CEILING_HEIGHT,
+      plan: null,
+    })),
+    rooms: [],
+    doors: [],
+    items: [],
+    pipes: [],
+    settings: { autoRoute: true, riserAtSource: false },
+  }
+}

@@ -1,0 +1,710 @@
+// Обработка ввода в 2D-редакторе: инструменты, режимы, перетаскивания, контекстные меню.
+// Порт логики GeneralController / CameraUser / Endpoint / SelectTool из Unity-версии.
+
+import { onBeforeUnmount, onMounted, reactive, type Ref } from 'vue'
+import * as cmd from '../core/commands'
+import { findDoorPlacement, type DoorPlacement } from '../core/geometry/doors'
+import { bbox, centroid } from '../core/geometry/polygon'
+import { alignToPoints, snapToGrid } from '../core/geometry/snap'
+import { closestOnSegment, dist, sub } from '../core/geometry/vec'
+import type { Id, Vec2 } from '../core/model'
+import { pipePath } from '../core/pipes/routing'
+import { findItem, findPipe, findRoom, outlineOf, roomAt, roomsOnFloor } from '../core/queries'
+import { useEditorStore } from '../stores/editor'
+import { useProjectStore } from '../stores/project'
+import { notify } from '../ui/notify'
+import { closeMenu, openMenu, promptNumber, type MenuOption } from '../ui/services'
+
+/** порог выравнивания вершин по осям, px */
+const ALIGN_PX = 8
+/** радиус прилипания проёма к стене, px */
+const DOOR_SNAP_PX = 24
+/** минимальная сторона прямоугольной комнаты, м */
+const MIN_RECT = 0.3
+const PAN_KEYS_SPEED = 600 // px/с
+
+type Hit =
+  | { kind: 'room'; id: Id }
+  | { kind: 'item'; id: Id }
+  | { kind: 'door'; id: Id }
+  | { kind: 'plan'; floor: number }
+  | { kind: 'pipe'; id: Id }
+  | { kind: 'pipePoint'; id: Id; index: number }
+  | { kind: 'vertex'; room: Id; vid: Id }
+  | { kind: 'midpoint'; room: Id; index: number }
+  | { kind: 'edge'; room: Id; index: number }
+  | { kind: 'drawStart' }
+  | null
+
+type Drag =
+  | { kind: 'pan'; lastX: number; lastY: number }
+  | { kind: 'vertex'; room: Id; vid: Id }
+  | { kind: 'edge'; room: Id; ids: [Id, Id]; orig: [Vec2, Vec2]; start: Vec2 }
+  | { kind: 'rooms'; ids: Id[]; start: Vec2; applied: Vec2 }
+  | { kind: 'item'; id: Id; offset: Vec2 }
+  | { kind: 'pipePoint'; id: Id; index: number }
+  | { kind: 'marquee'; start: Vec2 }
+  | { kind: 'rect'; start: Vec2 }
+
+export interface ItemPreview {
+  type: string
+  p: Vec2
+  valid: boolean
+}
+
+export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
+  const editor = useEditorStore()
+  const project = useProjectStore()
+
+  /** временные элементы поверх плана */
+  const overlay = reactive({
+    cursor: null as Vec2 | null,
+    guideX: null as number | null,
+    guideY: null as number | null,
+    marquee: null as { a: Vec2; b: Vec2 } | null,
+    rect: null as { a: Vec2; b: Vec2 } | null,
+    door: null as DoorPlacement | null,
+    item: null as ItemPreview | null,
+  })
+
+  let drag: Drag | null = null
+  let downScreen = { x: 0, y: 0 }
+  /** комнаты, нарисованные в текущем сеансе прямоугольника (ПКМ удаляет последнюю) */
+  let sessionRooms: Id[] = []
+
+  const doc = () => project.doc
+  const px = () => 1 / editor.camera.zoom
+
+  function toWorld(e: { clientX: number; clientY: number }): Vec2 {
+    const rect = svg.value!.getBoundingClientRect()
+    const { x, y, zoom } = editor.camera
+    return { x: (e.clientX - rect.left - rect.width / 2) / zoom + x, y: (e.clientY - rect.top - rect.height / 2) / zoom + y }
+  }
+
+  const snap = (p: Vec2): Vec2 => (editor.snap.enabled ? snapToGrid(p, editor.snap.step) : p)
+  const snapDelta = (d: Vec2): Vec2 => snap(d)
+
+  function hitOf(target: EventTarget | null): Hit {
+    const el = (target as Element | null)?.closest?.('[data-hit]') as HTMLElement | SVGElement | null
+    if (!el) return null
+    const d = el.dataset
+    switch (d.hit) {
+      case 'room':
+      case 'item':
+      case 'door':
+      case 'pipe':
+        return { kind: d.hit, id: d.id! }
+      case 'plan':
+        return { kind: 'plan', floor: Number(d.floor) }
+      case 'pipePoint':
+        return { kind: 'pipePoint', id: d.id!, index: Number(d.index) }
+      case 'vertex':
+        return { kind: 'vertex', room: d.room!, vid: d.vid! }
+      case 'midpoint':
+      case 'edge':
+        return { kind: d.hit, room: d.room!, index: Number(d.index) }
+      case 'drawStart':
+        return { kind: 'drawStart' }
+    }
+    return null
+  }
+
+  // ─── Рисование ─────────────────────────────────────────────────────────
+
+  async function addDrawPoint(p: Vec2) {
+    const pts = editor.drawPoints
+    if (pts.length && dist(pts[pts.length - 1], p) < 1e-6) return
+    pts.push(p)
+    const plan = doc().floors[editor.floor].plan
+    if (plan && !plan.calibrated && (pts.length === 2 || pts.length === 3)) await calibrate(pts.length - 1)
+  }
+
+  /** Калибровка масштаба по стене, как в Unity: первая стена — общий масштаб, вторая — поправка по Y */
+  async function calibrate(wallIndex: number) {
+    const floor = editor.floor
+    const pts = editor.drawPoints
+    const a = pts[wallIndex - 1]
+    const b = pts[wallIndex]
+    const measured = dist(a, b)
+    if (measured < 1e-6) return
+    const plan = doc().floors[floor].plan!
+    const origin = { x: plan.x, y: plan.y }
+
+    if (wallIndex === 1) {
+      const real = await promptNumber('Ввод масштаба', 'Укажите фактическую длину первой стены, м', null)
+      project.run((d) => {
+        if (real && real > 0) {
+          const f = real / measured
+          cmd.scaleFloor(d, floor, origin, f, f)
+          scalePoints(pts, origin, f, f)
+        }
+        d.floors[floor].plan!.calibrated = true
+      })
+      if (real && real > 0) notify.success('Масштаб плана установлен')
+      return
+    }
+
+    const dy = Math.abs(b.y - a.y)
+    if (Math.abs(plan.rotation) > 0.01 || dy < 3 * Math.abs(b.x - a.x)) return
+    const real = await promptNumber('Ввод масштаба', 'Длина второй (вертикальной) стены, м — для поправки по Y', null)
+    if (!real || real <= 0) return
+    const fy = real / dy
+    project.run((d) => cmd.scaleFloor(d, floor, origin, 1, fy))
+    scalePoints(pts, origin, 1, fy)
+  }
+
+  function scalePoints(pts: Vec2[], o: Vec2, fx: number, fy: number) {
+    for (const p of pts) {
+      p.x = o.x + (p.x - o.x) * fx
+      p.y = o.y + (p.y - o.y) * fy
+    }
+  }
+
+  function closeContour() {
+    if (editor.drawPoints.length < 3) {
+      notify.warning('Для контура нужно минимум 3 точки')
+      return
+    }
+    const floor = editor.floor
+    const pts = [...editor.drawPoints]
+    const room = project.run((d) => cmd.createRoom(d, floor, pts))
+    if (!room) return
+    editor.drawPoints = []
+    editor.selection = { kind: 'room', id: room.id }
+    if (room.kind === 'outline') notify.info('Первый контур этажа стал холстом — внешним контуром со стенами')
+  }
+
+  function finishRect(a: Vec2, b: Vec2) {
+    const w = Math.abs(b.x - a.x)
+    const h = Math.abs(b.y - a.y)
+    if (w < MIN_RECT || h < MIN_RECT) {
+      if (w > 0 || h > 0) notify.error('Слишком маленький прямоугольник!')
+      return
+    }
+    const x0 = Math.min(a.x, b.x)
+    const y0 = Math.min(a.y, b.y)
+    const pts = [
+      { x: x0, y: y0 },
+      { x: x0 + w, y: y0 },
+      { x: x0 + w, y: y0 + h },
+      { x: x0, y: y0 + h },
+    ]
+    const floor = editor.floor
+    const room = project.run((d) => cmd.createRoom(d, floor, pts))
+    if (room) {
+      sessionRooms.push(room.id)
+      editor.selection = { kind: 'room', id: room.id }
+    }
+  }
+
+  function deleteLastSessionRoom() {
+    const id = sessionRooms.pop()
+    if (id) project.run((d) => cmd.deleteRoom(d, id))
+  }
+
+  function cancelDrawing() {
+    editor.resetModes()
+    sessionRooms = []
+  }
+
+  // ─── Выделение и удаление ──────────────────────────────────────────────
+
+  function deleteSelection() {
+    const sel = editor.selection
+    if (!sel) return
+    if (sel.kind === 'room') project.run((d) => cmd.deleteRoom(d, sel.id))
+    else if (sel.kind === 'item') project.run((d) => cmd.deleteItem(d, sel.id))
+    else if (sel.kind === 'door') project.run((d) => cmd.deleteDoor(d, sel.id))
+    else if (sel.kind === 'plan') deletePlan(sel.floor)
+    else return
+    if (!isSelectionAlive()) editor.select(null)
+  }
+
+  function isSelectionAlive(): boolean {
+    const sel = editor.selection
+    if (!sel) return false
+    if (sel.kind === 'room') return !!findRoom(doc(), sel.id)
+    if (sel.kind === 'item') return !!findItem(doc(), sel.id)
+    if (sel.kind === 'door') return doc().doors.some((d) => d.id === sel.id)
+    return !!doc().floors[sel.floor]?.plan
+  }
+
+  function deletePlan(floor: number) {
+    project.run((d) => {
+      d.floors[floor].plan = null
+    })
+  }
+
+  function marqueeSelect(a: Vec2, b: Vec2) {
+    const minX = Math.min(a.x, b.x)
+    const maxX = Math.max(a.x, b.x)
+    const minY = Math.min(a.y, b.y)
+    const maxY = Math.max(a.y, b.y)
+    const inside = (p: Vec2) => p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY
+    const ids = roomsOnFloor(doc(), editor.floor)
+      .filter((r) => r.kind === 'room' && (r.vertices.some(inside) || inside(centroid(r.vertices))))
+      .map((r) => r.id)
+    editor.selection = null
+    editor.multi = ids
+  }
+
+  // ─── Контекстные меню ──────────────────────────────────────────────────
+
+  /** событие contextmenu приходит после отпускания кнопки, поэтому меню не закрывается сразу же */
+  function onContextMenu(e: MouseEvent) {
+    e.preventDefault()
+    if (editor.mode !== 'idle' || editor.placing) return
+    contextMenu(hitOf(e.target), e)
+  }
+
+  function contextMenu(hit: Hit, e: MouseEvent) {
+    const options: MenuOption[] = []
+    const floor = editor.floor
+    if (hit?.kind === 'room') {
+      const room = findRoom(doc(), hit.id)!
+      editor.select({ kind: 'room', id: room.id })
+      options.push({ label: 'Редактировать', action: () => editor.startEditRoom(room.id) })
+      if (room.kind === 'outline') {
+        options.push({
+          label: 'Скопировать холст',
+          action: () => {
+            editor.clipboardOutline = JSON.parse(JSON.stringify(room))
+            notify.success('Холст скопирован. Вставьте его на другом этаже через ПКМ.')
+          },
+        })
+      }
+      options.push({
+        label: room.kind === 'outline' ? 'Удалить холст' : 'Удалить помещение',
+        danger: true,
+        action: deleteSelection,
+      })
+    } else if (hit?.kind === 'item') {
+      editor.select({ kind: 'item', id: hit.id })
+      options.push(
+        { label: 'Повернуть на 45°', action: () => project.run((d) => cmd.rotateItem(d, hit.id, 45)) },
+        { label: 'Повернуть на 90°', action: () => project.run((d) => cmd.rotateItem(d, hit.id, 90)) },
+        { label: 'Удалить объект', danger: true, action: deleteSelection },
+      )
+    } else if (hit?.kind === 'door') {
+      editor.select({ kind: 'door', id: hit.id })
+      options.push({ label: 'Удалить проём', danger: true, action: deleteSelection })
+    } else if (hit?.kind === 'pipePoint') {
+      project.run((d) => cmd.removePipePoint(d, hit.id, hit.index))
+      return
+    } else if (hit?.kind === 'plan') {
+      editor.select({ kind: 'plan', floor: hit.floor })
+      options.push({ label: 'Удалить план', danger: true, action: () => deletePlan(hit.floor) })
+    } else {
+      const clip = editor.clipboardOutline
+      if (clip && !outlineOf(doc(), floor)) {
+        options.push({
+          label: 'Вставить холст',
+          action: () => {
+            const room = project.run((d) => cmd.pasteOutline(d, floor, clip))
+            if (room) editor.select({ kind: 'room', id: room.id })
+          },
+        })
+      }
+      if (!options.length) return
+    }
+    openMenu(e.clientX, e.clientY, options)
+  }
+
+  // ─── Указатель ─────────────────────────────────────────────────────────
+
+  function onPointerDown(e: PointerEvent) {
+    closeMenu()
+    if (editor.placing) return
+    const p = toWorld(e)
+    const hit = hitOf(e.target)
+    downScreen = { x: e.clientX, y: e.clientY }
+    svg.value?.setPointerCapture(e.pointerId)
+
+    if (e.button === 1) {
+      drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY }
+      return
+    }
+
+    switch (editor.mode) {
+      case 'drawPolygon':
+        if (e.button === 0) {
+          if (hit?.kind === 'drawStart' && editor.drawPoints.length >= 3) closeContour()
+          else void addDrawPoint(snap(p))
+        } else if (e.button === 2) editor.drawPoints.pop()
+        return
+      case 'drawRect':
+        if (e.button === 0) {
+          const a = snap(p)
+          drag = { kind: 'rect', start: a }
+          overlay.rect = { a, b: a }
+        } else if (e.button === 2) deleteLastSessionRoom()
+        return
+      case 'editRoom':
+        return downEditRoom(e, hit, p)
+    }
+
+    // ПКМ в обычном режиме — контекстное меню, оно открывается в onContextMenu
+    if (e.button !== 0) return
+
+    switch (hit?.kind) {
+      case 'pipePoint':
+        project.begin()
+        drag = { kind: 'pipePoint', id: hit.id, index: hit.index }
+        return
+      case 'pipe': {
+        const pipe = findPipe(doc(), hit.id)!
+        if (editor.pipeEditItemId && (pipe.from === editor.pipeEditItemId || pipe.to === editor.pipeEditItemId)) {
+          const index = insertIndex(pathOf(hit.id), p)
+          project.begin()
+          project.live((d) => cmd.insertPipePoint(d, hit.id, index, snap(p)))
+          drag = { kind: 'pipePoint', id: hit.id, index }
+        } else {
+          editor.select({ kind: 'item', id: pipe.from })
+        }
+        return
+      }
+      case 'item': {
+        if (editor.selection?.kind !== 'item' || editor.selection.id !== hit.id) editor.select({ kind: 'item', id: hit.id })
+        if (editor.tool !== 'multiselect') {
+          const item = findItem(doc(), hit.id)!
+          project.begin()
+          drag = { kind: 'item', id: hit.id, offset: sub(p, item) }
+        }
+        return
+      }
+      case 'door':
+        editor.select({ kind: 'door', id: hit.id })
+        return
+      case 'room':
+        if (editor.tool === 'multiselect') {
+          if (editor.multi.includes(hit.id)) {
+            project.begin()
+            drag = { kind: 'rooms', ids: [...editor.multi], start: p, applied: { x: 0, y: 0 } }
+          } else {
+            startMarquee(p)
+          }
+          return
+        }
+        editor.select({ kind: 'room', id: hit.id })
+        if (editor.tool === 'move') {
+          project.begin()
+          drag = { kind: 'rooms', ids: [hit.id], start: p, applied: { x: 0, y: 0 } }
+        } else {
+          drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY }
+        }
+        return
+      case 'plan':
+        editor.select({ kind: 'plan', floor: hit.floor })
+        drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY }
+        return
+    }
+    editor.select(null)
+    if (editor.tool === 'multiselect') startMarquee(p)
+    else drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY }
+  }
+
+  function startMarquee(p: Vec2) {
+    drag = { kind: 'marquee', start: p }
+    overlay.marquee = { a: p, b: p }
+  }
+
+  function downEditRoom(e: PointerEvent, hit: Hit, p: Vec2) {
+    const roomId = editor.editRoomId!
+    const room = findRoom(doc(), roomId)
+    if (!room) return editor.resetModes()
+    if (hit?.kind === 'vertex' && hit.room === roomId) {
+      if (e.button === 2) {
+        project.run((d) => {
+          cmd.removeVertex(d, roomId, hit.vid)
+          cmd.finalizeGeometry(d, [roomId])
+        })
+        return
+      }
+      if (e.button === 0) {
+        project.begin()
+        drag = { kind: 'vertex', room: roomId, vid: hit.vid }
+      }
+      return
+    }
+    if (hit?.kind === 'midpoint' && hit.room === roomId && e.button === 0) {
+      const n = room.vertices.length
+      const a = room.vertices[hit.index]
+      const b = room.vertices[(hit.index + 1) % n]
+      project.begin()
+      drag = { kind: 'edge', room: roomId, ids: [a.id, b.id], orig: [{ ...a }, { ...b }], start: p }
+      return
+    }
+    if (hit?.kind === 'edge' && hit.room === roomId && e.button === 0) {
+      const n = room.vertices.length
+      const onEdge = closestOnSegment(p, room.vertices[hit.index], room.vertices[(hit.index + 1) % n]).point
+      project.begin()
+      const vid = project.live((d) => cmd.insertVertex(d, roomId, hit.index, onEdge))
+        ? room.vertices[hit.index + 1]?.id
+        : null
+      if (vid) drag = { kind: 'vertex', room: roomId, vid }
+      else {
+        project.cancel()
+        notify.warning('Нельзя добавить точку на стену с проёмом')
+      }
+      return
+    }
+    if (e.button === 0 || e.button === 1) drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY }
+  }
+
+  function pathOf(pipeId: Id): Vec2[] {
+    const pipe = findPipe(doc(), pipeId)
+    return pipe ? pipePath(doc(), pipe) : []
+  }
+
+  /** индекс вставки новой точки трассы — по ближайшему сегменту */
+  function insertIndex(path: Vec2[], p: Vec2): number {
+    let best = 0
+    let bestDist = Infinity
+    for (let i = 1; i < path.length; i++) {
+      const d = closestOnSegment(p, path[i - 1], path[i]).dist
+      if (d < bestDist) {
+        bestDist = d
+        best = i - 1
+      }
+    }
+    return best
+  }
+
+  function onPointerMove(e: PointerEvent) {
+    const p = toWorld(e)
+    overlay.cursor = editor.mode === 'drawPolygon' ? snap(p) : p
+    if (!drag) return
+    const d = drag
+    switch (d.kind) {
+      case 'pan':
+        editor.camera.x -= (e.clientX - d.lastX) / editor.camera.zoom
+        editor.camera.y -= (e.clientY - d.lastY) / editor.camera.zoom
+        d.lastX = e.clientX
+        d.lastY = e.clientY
+        return
+      case 'vertex': {
+        const others = roomsOnFloor(doc(), editor.floor).flatMap((r) => r.vertices.filter((v) => v.id !== d.vid))
+        const aligned = alignToPoints(snap(p), others, ALIGN_PX * px())
+        overlay.guideX = aligned.guideX
+        overlay.guideY = aligned.guideY
+        project.live((doc) => cmd.setVertex(doc, d.room, d.vid, aligned.point))
+        return
+      }
+      case 'edge': {
+        const delta = snapDelta(sub(p, d.start))
+        project.live((doc) => {
+          cmd.setVertex(doc, d.room, d.ids[0], { x: d.orig[0].x + delta.x, y: d.orig[0].y + delta.y })
+          cmd.setVertex(doc, d.room, d.ids[1], { x: d.orig[1].x + delta.x, y: d.orig[1].y + delta.y })
+        })
+        return
+      }
+      case 'rooms': {
+        const delta = snapDelta(sub(p, d.start))
+        const step = sub(delta, d.applied)
+        if (step.x || step.y) {
+          project.live((doc) => cmd.moveRooms(doc, d.ids, step))
+          d.applied = delta
+        }
+        return
+      }
+      case 'item':
+        project.live((doc) => cmd.moveItem(doc, d.id, snap(sub(p, d.offset))))
+        return
+      case 'pipePoint':
+        project.live((doc) => cmd.movePipePoint(doc, d.id, d.index, snap(p)))
+        return
+      case 'marquee':
+        overlay.marquee = { a: d.start, b: p }
+        return
+      case 'rect':
+        overlay.rect = { a: d.start, b: snap(p) }
+        return
+    }
+  }
+
+  function onPointerUp(e: PointerEvent) {
+    const d = drag
+    drag = null
+    overlay.guideX = overlay.guideY = null
+    if (svg.value?.hasPointerCapture(e.pointerId)) svg.value.releasePointerCapture(e.pointerId)
+    if (!d) return
+    switch (d.kind) {
+      case 'vertex':
+      case 'edge':
+      case 'rooms':
+        project.commit((doc) => {
+          const removed = cmd.finalizeGeometry(doc, d.kind === 'rooms' ? d.ids : [d.room])
+          if (removed) notify.warning(`Удалено проёмов, которые перестали помещаться: ${removed}`)
+        })
+        return
+      case 'item':
+      case 'pipePoint':
+        project.commit()
+        return
+      case 'marquee': {
+        overlay.marquee = null
+        const moved = Math.hypot(e.clientX - downScreen.x, e.clientY - downScreen.y) > 3
+        if (moved) marqueeSelect(d.start, toWorld(e))
+        else editor.multi = []
+        return
+      }
+      case 'rect':
+        overlay.rect = null
+        finishRect(d.start, snap(toWorld(e)))
+        return
+    }
+  }
+
+  function onWheel(e: WheelEvent) {
+    const before = toWorld(e)
+    const factor = Math.exp(-e.deltaY * 0.0015)
+    editor.camera.zoom = Math.min(2000, Math.max(5, editor.camera.zoom * factor))
+    const after = toWorld(e)
+    editor.camera.x += before.x - after.x
+    editor.camera.y += before.y - after.y
+  }
+
+  // ─── Перетаскивание из палитры ─────────────────────────────────────────
+
+  function overCanvas(e: PointerEvent): boolean {
+    const r = svg.value?.getBoundingClientRect()
+    return !!r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
+  }
+
+  function onPlacingMove(e: PointerEvent) {
+    const placing = editor.placing
+    if (!placing) return
+    if (!overCanvas(e)) {
+      overlay.door = null
+      overlay.item = null
+      return
+    }
+    const p = toWorld(e)
+    if (placing.kind === 'door') {
+      overlay.door = findDoorPlacement(doc(), editor.floor, p, placing.width, DOOR_SNAP_PX * px())
+    } else {
+      const sp = snap(p)
+      overlay.item = { type: placing.type, p: sp, valid: !!roomAt(doc(), editor.floor, sp) }
+    }
+  }
+
+  function onPlacingUp(e: PointerEvent) {
+    const placing = editor.placing
+    if (!placing) return
+    editor.placing = null
+    const door = overlay.door
+    const item = overlay.item
+    overlay.door = null
+    overlay.item = null
+    if (!overCanvas(e)) return
+    const floor = editor.floor
+    if (placing.kind === 'door') {
+      if (!door) return notify.warning('Проём нужно поставить на стену между помещениями')
+      const created = project.run((d) => cmd.addDoor(d, floor, door, placing.width))
+      if (created) editor.select({ kind: 'door', id: created.id })
+    } else if (item) {
+      const created = project.run((d) => cmd.placeItem(d, placing.type, floor, item.p))
+      if (created) editor.select({ kind: 'item', id: created.id })
+    }
+  }
+
+  // ─── Клавиатура ────────────────────────────────────────────────────────
+
+  const pressed = new Set<string>()
+  let raf = 0
+  let lastFrame = 0
+
+  function isTyping(e: KeyboardEvent): boolean {
+    const t = e.target as HTMLElement | null
+    return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+  }
+
+  function onKeyDown(e: KeyboardEvent) {
+    if (isTyping(e) || editor.view !== '2d') return
+    const ctrl = e.ctrlKey || e.metaKey
+    const code = e.code
+    if (ctrl && code === 'KeyZ') {
+      e.preventDefault()
+      if (e.shiftKey) project.redo()
+      else project.undo()
+      if (!isSelectionAlive()) editor.select(null)
+      return
+    }
+    if (ctrl && code === 'KeyY') {
+      e.preventDefault()
+      project.redo()
+      return
+    }
+    if (code === 'Escape') {
+      if (editor.placing) {
+        editor.placing = null
+        overlay.door = overlay.item = null
+      } else if (editor.mode !== 'idle') cancelDrawing()
+      else editor.select(null)
+      return
+    }
+    if (code === 'Enter' && editor.mode === 'drawPolygon') return closeContour()
+    if (code === 'Delete' || code === 'Backspace') return deleteSelection()
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code) && !ctrl) {
+      pressed.add(code)
+      if (!raf) {
+        lastFrame = performance.now()
+        raf = requestAnimationFrame(panFrame)
+      }
+    }
+  }
+
+  function onKeyUp(e: KeyboardEvent) {
+    pressed.delete(e.code)
+  }
+
+  function panFrame(t: number) {
+    const dt = (t - lastFrame) / 1000
+    lastFrame = t
+    const k = (PAN_KEYS_SPEED * dt) / editor.camera.zoom
+    if (pressed.has('KeyW') || pressed.has('ArrowUp')) editor.camera.y -= k
+    if (pressed.has('KeyS') || pressed.has('ArrowDown')) editor.camera.y += k
+    if (pressed.has('KeyA') || pressed.has('ArrowLeft')) editor.camera.x -= k
+    if (pressed.has('KeyD') || pressed.has('ArrowRight')) editor.camera.x += k
+    raf = pressed.size ? requestAnimationFrame(panFrame) : 0
+  }
+
+  /** показать весь этаж */
+  function fitFloor() {
+    const rooms = roomsOnFloor(doc(), editor.floor)
+    const rect = svg.value?.getBoundingClientRect()
+    if (!rooms.length || !rect) return
+    const b = bbox(rooms.flatMap((r) => r.vertices))
+    editor.camera.x = (b.minX + b.maxX) / 2
+    editor.camera.y = (b.minY + b.maxY) / 2
+    const w = Math.max(1, b.maxX - b.minX)
+    const h = Math.max(1, b.maxY - b.minY)
+    editor.camera.zoom = Math.min(2000, Math.max(5, 0.8 * Math.min(rect.width / w, rect.height / h)))
+  }
+
+  onMounted(() => {
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('pointermove', onPlacingMove)
+    window.addEventListener('pointerup', onPlacingUp)
+  })
+  onBeforeUnmount(() => {
+    window.removeEventListener('keydown', onKeyDown)
+    window.removeEventListener('keyup', onKeyUp)
+    window.removeEventListener('pointermove', onPlacingMove)
+    window.removeEventListener('pointerup', onPlacingUp)
+    cancelAnimationFrame(raf)
+  })
+
+  return {
+    overlay,
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    onContextMenu,
+    onWheel,
+    closeContour,
+    cancelDrawing,
+    fitFloor,
+  }
+}

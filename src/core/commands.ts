@@ -1,0 +1,338 @@
+// Мутации документа. Вызываются из стора внутри транзакции истории.
+// Отказ из-за действия пользователя — UserError, стор показывает его уведомлением.
+
+import { catalogEntry, RECIRC_DIAMETER } from './catalog'
+import {
+  doorGeometry,
+  doorsOfRoom,
+  doorsOnEdge,
+  edgeRefAt,
+  removeBrokenDoors,
+  type DoorPlacement,
+} from './geometry/doors'
+import { ensureClockwise, area } from './geometry/polygon'
+import { newId } from './ids'
+import type { Door, Id, Item, Pipe, ProjectDoc, Room, Vec2, WaterKind } from './model'
+import { autoRoute } from './pipes/routing'
+import {
+  findItem,
+  findPipe,
+  findRoom,
+  newRoomName,
+  outgoingPipe,
+  outlineOf,
+  pipesOfItem,
+  roomAt,
+  roomsOnFloor,
+} from './queries'
+
+export class UserError extends Error {}
+
+const fail = (message: string): never => {
+  throw new UserError(message)
+}
+
+export const ROOM_COLORS = ['#4f9d8f', '#6a8caf', '#a78bba', '#c49a6c', '#8fae6b', '#b5727a', '#6fa3c7', '#c7b26f']
+export const OUTLINE_COLOR = '#7a7f87'
+export const MIN_ROOM_AREA = 0.05
+
+// ─── Комнаты ───────────────────────────────────────────────────────────────
+
+export function createRoom(doc: ProjectDoc, floor: number, points: Vec2[]): Room {
+  if (points.length < 3) fail('Для контура нужно минимум 3 точки')
+  if (area(points) < MIN_ROOM_AREA) fail('Слишком маленький контур')
+  const isOutline = !outlineOf(doc, floor)
+  const vertices = ensureClockwise(points.map((p) => ({ id: newId(), x: p.x, y: p.y })))
+  const room: Room = {
+    id: newId(),
+    floor,
+    kind: isOutline ? 'outline' : 'room',
+    name: isOutline ? `Холст этажа ${floor}` : newRoomName(doc, floor),
+    color: isOutline ? OUTLINE_COLOR : ROOM_COLORS[roomsOnFloor(doc, floor).length % ROOM_COLORS.length],
+    vertices,
+  }
+  doc.rooms.push(room)
+  return room
+}
+
+export function deleteRoom(doc: ProjectDoc, roomId: Id): void {
+  const room = findRoom(doc, roomId) ?? fail('Помещение не найдено')
+  if (doc.items.some((i) => i.roomId === roomId)) fail('Нельзя удалить помещение, в котором есть объекты')
+  if (room.kind === 'outline' && roomsOnFloor(doc, room.floor).length > 1)
+    fail('Нельзя удалить холст, пока на этаже есть помещения')
+  doc.doors = doc.doors.filter((d) => d.a.roomId !== roomId && d.b.roomId !== roomId)
+  doc.rooms = doc.rooms.filter((r) => r.id !== roomId)
+}
+
+export function renameRoom(doc: ProjectDoc, roomId: Id, name: string): void {
+  const room = findRoom(doc, roomId) ?? fail('Помещение не найдено')
+  const trimmed = name.trim()
+  if (!trimmed) fail('Имя помещения не может быть пустым')
+  room.name = trimmed
+  // коллекторы называются по комнате
+  for (const item of doc.items) {
+    if (item.roomId === roomId && item.type === 'collector' && item.name.startsWith('Коллектор (')) {
+      item.name = collectorName(trimmed)
+    }
+  }
+}
+
+const collectorName = (roomName: string): string => `Коллектор (${roomName})`
+
+export function moveRooms(doc: ProjectDoc, roomIds: Id[], delta: Vec2): void {
+  const ids = new Set(roomIds)
+  for (const room of doc.rooms) {
+    if (!ids.has(room.id)) continue
+    for (const v of room.vertices) {
+      v.x += delta.x
+      v.y += delta.y
+    }
+  }
+  const movedItems = doc.items.filter((i) => ids.has(i.roomId))
+  for (const item of movedItems) {
+    item.x += delta.x
+    item.y += delta.y
+  }
+  rerouteAutoPipes(
+    doc,
+    movedItems.map((i) => i.id),
+  )
+}
+
+export function setVertex(doc: ProjectDoc, roomId: Id, vertexId: Id, p: Vec2): void {
+  const room = findRoom(doc, roomId) ?? fail('Помещение не найдено')
+  const v = room.vertices.find((x) => x.id === vertexId) ?? fail('Вершина не найдена')
+  v.x = p.x
+  v.y = p.y
+}
+
+export function insertVertex(doc: ProjectDoc, roomId: Id, edgeIndex: number, p: Vec2): Id {
+  const room = findRoom(doc, roomId) ?? fail('Помещение не найдено')
+  if (doorsOnEdge(doc, edgeRefAt(room, edgeIndex)).length) fail('Нельзя добавить точку на стену с проёмом')
+  const id = newId()
+  room.vertices.splice(edgeIndex + 1, 0, { id, x: p.x, y: p.y })
+  return id
+}
+
+export function removeVertex(doc: ProjectDoc, roomId: Id, vertexId: Id): void {
+  const room = findRoom(doc, roomId) ?? fail('Помещение не найдено')
+  if (room.vertices.length <= 3) fail('У помещения должно остаться минимум 3 точки')
+  const usedByDoor = doc.doors.some((d) =>
+    [d.a, d.b].some((e) => e.roomId === roomId && (e.v1 === vertexId || e.v2 === vertexId)),
+  )
+  if (usedByDoor) fail('Точка принадлежит стене с проёмом')
+  room.vertices = room.vertices.filter((v) => v.id !== vertexId)
+}
+
+/** после изменения геометрии: нормализуем обход и убираем сломанные проёмы */
+export function finalizeGeometry(doc: ProjectDoc, roomIds: Id[]): number {
+  for (const id of roomIds) {
+    const room = findRoom(doc, id)
+    if (room) room.vertices = ensureClockwise(room.vertices)
+  }
+  return removeBrokenDoors(doc)
+}
+
+/** Холст можно скопировать на другой этаж */
+export function pasteOutline(doc: ProjectDoc, floor: number, source: Room): Room {
+  if (outlineOf(doc, floor)) fail('На этаже уже есть холст')
+  const room: Room = {
+    ...structuredClone(source),
+    id: newId(),
+    floor,
+    kind: 'outline',
+    name: `Холст этажа ${floor}`,
+    vertices: source.vertices.map((v) => ({ id: newId(), x: v.x, y: v.y })),
+  }
+  doc.rooms.push(room)
+  return room
+}
+
+// ─── Масштаб ───────────────────────────────────────────────────────────────
+
+/**
+ * Масштабирует всю геометрию этажа и план относительно точки origin.
+ * Используется для калибровки: по длине стены (обе оси) или по второй стене (только Y).
+ */
+export function scaleFloor(doc: ProjectDoc, floor: number, origin: Vec2, fx: number, fy: number): void {
+  const s = (p: Vec2) => {
+    p.x = origin.x + (p.x - origin.x) * fx
+    p.y = origin.y + (p.y - origin.y) * fy
+  }
+  for (const room of roomsOnFloor(doc, floor)) room.vertices.forEach(s)
+  for (const item of doc.items) if (item.floor === floor) s(item)
+  for (const pipe of doc.pipes) {
+    const from = findItem(doc, pipe.from)
+    if (from?.floor === floor) pipe.points.forEach(s)
+  }
+  const plan = doc.floors[floor].plan
+  if (plan) {
+    s(plan)
+    plan.metersPerPixel *= fx
+    plan.scaleY *= fy / fx
+  }
+}
+
+// ─── Проёмы ────────────────────────────────────────────────────────────────
+
+export function addDoor(doc: ProjectDoc, floor: number, placement: DoorPlacement, width: number): Door {
+  if (!placement.valid || !placement.b) fail(placement.reason ?? 'Здесь нельзя поставить проём')
+  const door: Door = { id: newId(), floor, width, a: { ...placement.a }, b: { ...placement.b! } }
+  doc.doors.push(door)
+  return door
+}
+
+export function deleteDoor(doc: ProjectDoc, doorId: Id): void {
+  doc.doors = doc.doors.filter((d) => d.id !== doorId)
+}
+
+export function setDoorWidth(doc: ProjectDoc, doorId: Id, width: number): void {
+  const door = doc.doors.find((d) => d.id === doorId) ?? fail('Проём не найден')
+  if (!doorGeometry(doc, { ...door, width })) fail('Проём такой ширины не помещается в стену')
+  door.width = width
+}
+
+export { doorsOfRoom }
+
+// ─── Приборы ───────────────────────────────────────────────────────────────
+
+export function placeItem(doc: ProjectDoc, type: string, floor: number, p: Vec2, rotation = 0): Item {
+  const entry = catalogEntry(type)
+  const room = roomAt(doc, floor, p) ?? fail('Объект нужно поставить внутрь помещения')
+  const sameType = doc.items.filter((i) => i.type === type).length
+  const item: Item = {
+    id: newId(),
+    floor,
+    roomId: room.id,
+    type,
+    name: type === 'collector' ? collectorName(room.name) : `${entry.name} ${sameType + 1}`,
+    x: p.x,
+    y: p.y,
+    rotation,
+    heightCm: entry.heightCm,
+    builtIn: false,
+    installation: false,
+    sharedRoute: false,
+    diameters: { ...entry.defaultDiameters },
+  }
+  doc.items.push(item)
+  return item
+}
+
+export function moveItem(doc: ProjectDoc, itemId: Id, p: Vec2): void {
+  const item = findItem(doc, itemId) ?? fail('Объект не найден')
+  item.x = p.x
+  item.y = p.y
+  const room = roomAt(doc, item.floor, p)
+  if (room) item.roomId = room.id
+  rerouteAutoPipes(doc, [itemId])
+}
+
+export function rotateItem(doc: ProjectDoc, itemId: Id, deg: number): void {
+  const item = findItem(doc, itemId) ?? fail('Объект не найден')
+  item.rotation = (((item.rotation + deg) % 360) + 360) % 360
+}
+
+export function deleteItem(doc: ProjectDoc, itemId: Id): void {
+  doc.pipes = doc.pipes.filter((p) => p.from !== itemId && p.to !== itemId)
+  doc.items = doc.items.filter((i) => i.id !== itemId)
+}
+
+export function setItemDiameter(doc: ProjectDoc, itemId: Id, kind: WaterKind, diameter: number): void {
+  const item = findItem(doc, itemId) ?? fail('Объект не найден')
+  item.diameters[kind] = kind === 'recirc' ? RECIRC_DIAMETER : diameter
+}
+
+// ─── Трубы ─────────────────────────────────────────────────────────────────
+
+function routeFor(doc: ProjectDoc, from: Item, to: Item): Vec2[] {
+  return doc.settings.autoRoute ? autoRoute(from, to) : []
+}
+
+/**
+ * Подключение: потребитель → коллектор или коллектор → точка подключения.
+ * toId = null — отключить.
+ */
+export function connect(doc: ProjectDoc, fromId: Id, kind: WaterKind, toId: Id | null): Pipe | null {
+  const from = findItem(doc, fromId) ?? fail('Объект не найден')
+  doc.pipes = doc.pipes.filter((p) => !(p.from === fromId && p.kind === kind))
+  if (!toId) return null
+  const to = findItem(doc, toId) ?? fail('Объект не найден')
+
+  // «общий маршрут»: новая труба повторяет трассу уже проложенной трубы прибора
+  const sibling = from.sharedRoute ? doc.pipes.find((p) => p.from === fromId && !p.auto) : undefined
+  const pipe: Pipe = {
+    id: newId(),
+    from: fromId,
+    to: toId,
+    kind,
+    points: sibling ? structuredClone(sibling.points) : routeFor(doc, from, to),
+    riserAtSource: doc.settings.riserAtSource,
+    auto: !sibling,
+  }
+  doc.pipes.push(pipe)
+  return pipe
+}
+
+export function rerouteAutoPipes(doc: ProjectDoc, itemIds: Id[]): void {
+  const ids = new Set(itemIds)
+  for (const pipe of doc.pipes) {
+    if (!pipe.auto || !(ids.has(pipe.from) || ids.has(pipe.to))) continue
+    const from = findItem(doc, pipe.from)
+    const to = findItem(doc, pipe.to)
+    if (from && to) pipe.points = routeFor(doc, from, to)
+  }
+}
+
+/** трубы, которые редактируются вместе («общий маршрут» у потребителя) */
+function linkedPipes(doc: ProjectDoc, pipe: Pipe): Pipe[] {
+  const from = findItem(doc, pipe.from)
+  if (!from?.sharedRoute) return [pipe]
+  return doc.pipes.filter((p) => p.from === pipe.from)
+}
+
+export function insertPipePoint(doc: ProjectDoc, pipeId: Id, index: number, p: Vec2): void {
+  const pipe = findPipe(doc, pipeId) ?? fail('Труба не найдена')
+  for (const pp of linkedPipes(doc, pipe)) {
+    if (pp !== pipe && pp.points.length !== pipe.points.length) continue
+    pp.points.splice(index, 0, { x: p.x, y: p.y })
+    pp.auto = false
+  }
+}
+
+export function movePipePoint(doc: ProjectDoc, pipeId: Id, index: number, p: Vec2): void {
+  const pipe = findPipe(doc, pipeId) ?? fail('Труба не найдена')
+  for (const pp of linkedPipes(doc, pipe)) {
+    if (!pp.points[index]) continue
+    pp.points[index] = { x: p.x, y: p.y }
+    pp.auto = false
+  }
+}
+
+export function removePipePoint(doc: ProjectDoc, pipeId: Id, index: number): void {
+  const pipe = findPipe(doc, pipeId) ?? fail('Труба не найдена')
+  for (const pp of linkedPipes(doc, pipe)) {
+    if (!pp.points[index]) continue
+    pp.points.splice(index, 1)
+    pp.auto = false
+  }
+}
+
+/** Сбросить трассы труб прибора к автоматическим */
+export function resetPipeRoutes(doc: ProjectDoc, itemId: Id): void {
+  for (const pipe of pipesOfItem(doc, itemId)) pipe.auto = true
+  rerouteAutoPipes(doc, [itemId])
+}
+
+/** Переключить, где у межэтажных труб прибора находится стояк */
+export function flipRiser(doc: ProjectDoc, itemId: Id): void {
+  const pipes = pipesOfItem(doc, itemId).filter((p) => {
+    const a = findItem(doc, p.from)
+    const b = findItem(doc, p.to)
+    return a && b && a.floor !== b.floor
+  })
+  if (!pipes.length) fail('У объекта нет межэтажных труб')
+  for (const p of pipes) p.riserAtSource = !p.riserAtSource
+}
+
+export { outgoingPipe }

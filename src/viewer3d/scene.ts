@@ -1,0 +1,229 @@
+// 3D-просмотр: строится целиком из документа. Порт SecondCamera + ContourMeshGenerator.
+// План (x, y) с осью Y вниз переводится в three.js как (x, высота, y).
+
+import * as THREE from 'three'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { catalogEntry, WATER_KIND_COLOR } from '../core/catalog'
+import { bbox } from '../core/geometry/polygon'
+import { wallPolygons } from '../core/geometry/walls'
+import type { ProjectDoc, Vec2 } from '../core/model'
+import { pipeEnds, pipePath, pipeRunFloor } from '../core/pipes/routing'
+import { floorElevation, roomsOnFloor } from '../core/queries'
+import { loadModel } from './models'
+
+export interface BuildOptions {
+  floor: number
+  onlyCurrentFloor: boolean
+}
+
+const WALL_COLOR = 0xe7e2d8
+const PIPE_RADIUS = 0.02
+const SLAB = 0.02
+
+export class Scene3D {
+  private renderer: THREE.WebGLRenderer
+  private scene = new THREE.Scene()
+  private camera: THREE.PerspectiveCamera
+  private controls: OrbitControls
+  private content = new THREE.Group()
+  private raf = 0
+  private ro: ResizeObserver
+  private buildToken = 0
+  private framed = false
+
+  constructor(private host: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true })
+    this.renderer.setPixelRatio(window.devicePixelRatio)
+    this.renderer.shadowMap.enabled = true
+    host.appendChild(this.renderer.domElement)
+
+    this.scene.background = new THREE.Color(0x2b2d31)
+    this.camera = new THREE.PerspectiveCamera(50, 1, 0.05, 500)
+    this.camera.position.set(8, 10, 12)
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement)
+    this.controls.enableDamping = true
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.02
+
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.6))
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6)
+    sun.position.set(10, 20, 8)
+    sun.castShadow = true
+    sun.shadow.mapSize.set(2048, 2048)
+    Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20 })
+    this.scene.add(sun)
+    const grid = new THREE.GridHelper(100, 100, 0x4a4f57, 0x383b40)
+    grid.position.y = -0.001
+    this.scene.add(grid)
+    this.scene.add(this.content)
+
+    this.ro = new ResizeObserver(() => this.resize())
+    this.ro.observe(host)
+    this.resize()
+    const loop = () => {
+      this.controls.update()
+      this.renderer.render(this.scene, this.camera)
+      this.raf = requestAnimationFrame(loop)
+    }
+    loop()
+  }
+
+  private resize() {
+    const w = this.host.clientWidth || 1
+    const h = this.host.clientHeight || 1
+    this.renderer.setSize(w, h)
+    this.camera.aspect = w / h
+    this.camera.updateProjectionMatrix()
+  }
+
+  build(doc: ProjectDoc, opts: BuildOptions) {
+    const token = ++this.buildToken
+    disposeTree(this.content)
+    this.content.clear()
+
+    const floors = doc.floors
+      .map((f) => f.index)
+      .filter((f) => (opts.onlyCurrentFloor ? f === opts.floor : f <= opts.floor))
+
+    for (const f of floors) {
+      const base = floorElevation(doc, f)
+      const height = doc.floors[f].ceilingHeight
+      const group = new THREE.Group()
+      group.position.y = base
+      this.content.add(group)
+      this.buildFloor(doc, f, height, group)
+      void this.buildItems(doc, f, group, token)
+    }
+    this.buildPipes(doc, floors)
+
+    if (!this.framed) this.frame(doc, opts.floor)
+  }
+
+  private buildFloor(doc: ProjectDoc, floor: number, height: number, group: THREE.Group) {
+    // полы помещений цветом комнаты
+    for (const room of roomsOnFloor(doc, floor)) {
+      if (room.kind !== 'room') continue
+      const geo = new THREE.ShapeGeometry(shape(room.vertices))
+      geo.rotateX(-Math.PI / 2)
+      const mesh = new THREE.Mesh(
+        geo,
+        new THREE.MeshStandardMaterial({ color: room.color, side: THREE.DoubleSide, roughness: 0.9 }),
+      )
+      mesh.position.y = SLAB
+      mesh.receiveShadow = true
+      group.add(mesh)
+    }
+    // стены: холст минус комнаты и проёмы, выдавленные на высоту этажа
+    const wallMat = new THREE.MeshStandardMaterial({ color: WALL_COLOR, roughness: 0.85 })
+    for (const poly of wallPolygons(doc, floor)) {
+      const s = shape(poly[0])
+      for (const hole of poly.slice(1)) s.holes.push(new THREE.Path(hole.map(toShapePoint)))
+      const geo = new THREE.ExtrudeGeometry(s, { depth: height, bevelEnabled: false })
+      geo.rotateX(-Math.PI / 2)
+      const mesh = new THREE.Mesh(geo, wallMat)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      group.add(mesh)
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geo, 30),
+        new THREE.LineBasicMaterial({ color: 0x6b6f76 }),
+      )
+      group.add(edges)
+    }
+  }
+
+  private async buildItems(doc: ProjectDoc, floor: number, group: THREE.Group, token: number) {
+    for (const item of doc.items) {
+      if (item.floor !== floor) continue
+      const e = catalogEntry(item.type)
+      const holder = new THREE.Group()
+      holder.position.set(item.x, SLAB, item.y)
+      holder.rotation.y = (-item.rotation * Math.PI) / 180
+      const file = item.installation && e.modelInstallation ? e.modelInstallation : e.model
+      const model = file ? await loadModel(file) : null
+      if (token !== this.buildToken) return
+      if (model) {
+        const m = model.clone()
+        m.scale.setScalar(e.width)
+        holder.add(m)
+      } else {
+        // точки подключения и приборы без модели — цветной блок
+        const h = Math.max(0.1, e.heightCm / 100 || 0.3)
+        const box = new THREE.Mesh(
+          new THREE.BoxGeometry(e.width, h, e.depth),
+          new THREE.MeshStandardMaterial({ color: e.color }),
+        )
+        box.position.y = h / 2
+        holder.add(box)
+      }
+      group.add(holder)
+    }
+  }
+
+  private buildPipes(doc: ProjectDoc, floors: number[]) {
+    const visible = new Set(floors)
+    for (const pipe of doc.pipes) {
+      const ends = pipeEnds(doc, pipe)
+      const runFloor = pipeRunFloor(doc, pipe)
+      if (!ends || runFloor === null || !visible.has(ends.from.floor) || !visible.has(ends.to.floor)) continue
+      const runY = floorElevation(doc, runFloor) + SLAB + 0.03
+      const path = pipePath(doc, pipe)
+      const offset = { cold: -0.04, hot: 0, recirc: 0.04 }[pipe.kind]
+      const pts: THREE.Vector3[] = []
+      const fromY = floorElevation(doc, ends.from.floor) + ends.from.heightCm / 100
+      const toY = floorElevation(doc, ends.to.floor) + ends.to.heightCm / 100
+      const at = (p: Vec2, y: number) => new THREE.Vector3(p.x + offset, y, p.y + offset)
+      pts.push(at(path[0], fromY), at(path[0], runY))
+      for (const p of path.slice(1, -1)) pts.push(at(p, runY))
+      pts.push(at(path[path.length - 1], runY), at(path[path.length - 1], toY))
+      const mat = new THREE.MeshStandardMaterial({ color: WATER_KIND_COLOR[pipe.kind], roughness: 0.4 })
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1]
+        const b = pts[i]
+        const len = a.distanceTo(b)
+        if (len < 1e-4) continue
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(PIPE_RADIUS, PIPE_RADIUS, len, 10), mat)
+        cyl.position.copy(a).add(b).multiplyScalar(0.5)
+        cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize())
+        this.content.add(cyl)
+      }
+    }
+  }
+
+  /** камера на весь этаж */
+  frame(doc: ProjectDoc, floor: number) {
+    const rooms = roomsOnFloor(doc, floor)
+    if (!rooms.length) return
+    this.framed = true
+    const b = bbox(rooms.flatMap((r) => r.vertices))
+    const cx = (b.minX + b.maxX) / 2
+    const cz = (b.minY + b.maxY) / 2
+    const r = Math.max(b.maxX - b.minX, b.maxY - b.minY, 3)
+    const y = floorElevation(doc, floor)
+    this.controls.target.set(cx, y, cz)
+    this.camera.position.set(cx + r * 0.5, y + r * 1.3, cz + r * 1.2)
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.raf)
+    this.ro.disconnect()
+    this.controls.dispose()
+    disposeTree(this.scene)
+    this.renderer.dispose()
+    this.renderer.domElement.remove()
+  }
+}
+
+/** Y плана инвертируем, чтобы после поворота вокруг X получить (x, h, y) без зеркала */
+const toShapePoint = (p: Vec2) => new THREE.Vector2(p.x, -p.y)
+const shape = (pts: Vec2[]) => new THREE.Shape(pts.map(toShapePoint))
+
+function disposeTree(root: THREE.Object3D) {
+  root.traverse((o) => {
+    if ((o instanceof THREE.Mesh || o instanceof THREE.LineSegments) && !o.userData.shared) {
+      o.geometry.dispose()
+      const m = o.material
+      if (Array.isArray(m)) m.forEach((x) => x.dispose())
+      else m.dispose()
+    }
+  })
+}
