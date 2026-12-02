@@ -71,11 +71,13 @@ export const RECIRC_DIAMETER = 16
 
 export const CATALOG: CatalogEntry[] = [
   consumer('bath', 'Ванна', 'Ванна', 1.8, 0.46, 30, ALL, [20], 20, 'Bathroom.obj'),
-  consumer('toilet', 'Унитаз', 'Унитаз', 0.6, 0.3, 15, COLD, [16, 20], 16, 'Toilet.obj', {
+  // У унитаза и биде ширина и глубина переставлены относительно Unity (там 0.6×0.3 и 0.56×0.4):
+  // Unity рисовала их боком, а здесь у всех приборов задняя сторона — верх прямоугольника (к стене)
+  consumer('toilet', 'Унитаз', 'Унитаз', 0.3, 0.6, 15, COLD, [16, 20], 16, 'Toilet.obj', {
     installation: true,
     modelInstallation: 'ToiletInstallation.obj',
   }),
-  consumer('bidet', 'Биде', 'Биде', 0.56, 0.4, 30, ALL, [16, 20], 16, 'Bide.obj', { installation: true }),
+  consumer('bidet', 'Биде', 'Биде', 0.4, 0.56, 30, ALL, [16, 20], 16, 'Bide.obj', { installation: true }),
   consumer('hygienicShower', 'Гигиенический душ', 'Гиг. душ', 0.4, 0.4, 90, ALL, [16, 20], 16, 'GigDush.obj', {
     installation: true,
   }),
@@ -150,6 +152,27 @@ export const CATALOG: CatalogEntry[] = [
     supplies: 'recirc',
   },
 ]
+
+/**
+ * Поворот OBJ-модели в плане, градусы: угол Эйлера по Z у модели в Unity-префабе
+ * (Prefabs/Items/*.prefab, у всех моделей углы (0, 180, θ)). Как он применяется — viewer3d/models.ts.
+ * Унитаз и биде довёрнуты на +90° относительно Unity (там −180°): в Unity они стояли боком
+ * (стрелка DIRECTION 0° против −90° у остальных), здесь спинка у всех приборов — к стене.
+ */
+export const MODEL_ROTATION: Record<string, number> = {
+  'Bathroom.obj': 0,
+  'Bide.obj': -90,
+  'Collector.obj': 90,
+  'Dishwasher.obj': -90,
+  'GigDush.obj': -90,
+  'KitchenSink.obj': -90,
+  'Shower.obj': -180,
+  'Toilet.obj': -90,
+  'ToiletInstallation.obj': -90,
+  'WashBasin.obj': 270,
+  'WashingMachine.obj': 180,
+  'WateringTap.obj': 180,
+}
 
 const BY_KEY = new Map(CATALOG.map((e) => [e.key, e]))
 

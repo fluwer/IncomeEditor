@@ -3,13 +3,13 @@
 
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { catalogEntry, WATER_KIND_COLOR } from '../core/catalog'
+import { catalogEntry, MODEL_ROTATION, WATER_KIND_COLOR } from '../core/catalog'
 import { bbox } from '../core/geometry/polygon'
 import { wallPolygons } from '../core/geometry/walls'
-import type { ProjectDoc, Vec2 } from '../core/model'
+import type { Item, ProjectDoc, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor } from '../core/pipes/routing'
 import { floorElevation, roomsOnFloor } from '../core/queries'
-import { loadModel } from './models'
+import { fitScale, loadModel } from './models'
 
 export interface BuildOptions {
   floor: number
@@ -43,6 +43,8 @@ export class Scene3D {
     this.camera.position.set(8, 10, 12)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true
+    // колесо приближает к точке под курсором, а не к центру сцены
+    this.controls.zoomToCursor = true
     this.controls.maxPolarAngle = Math.PI / 2 - 0.02
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.6))
@@ -140,31 +142,34 @@ export class Scene3D {
   }
 
   private async buildItems(doc: ProjectDoc, floor: number, group: THREE.Group, token: number) {
-    for (const item of doc.items) {
-      if (item.floor !== floor) continue
-      const e = catalogEntry(item.type)
-      const holder = new THREE.Group()
-      holder.position.set(item.x, SLAB, item.y)
-      holder.rotation.y = (-item.rotation * Math.PI) / 180
-      const file = item.installation && e.modelInstallation ? e.modelInstallation : e.model
-      const model = file ? await loadModel(file) : null
-      if (token !== this.buildToken) return
-      if (model) {
-        const m = model.clone()
-        m.scale.setScalar(e.width)
-        holder.add(m)
-      } else {
-        // точки подключения и приборы без модели — цветной блок
-        const h = Math.max(0.1, e.heightCm / 100 || 0.3)
-        const box = new THREE.Mesh(
-          new THREE.BoxGeometry(e.width, h, e.depth),
-          new THREE.MeshStandardMaterial({ color: e.color }),
-        )
-        box.position.y = h / 2
-        holder.add(box)
-      }
-      group.add(holder)
+    // модели грузятся параллельно; каждая встаёт на место, как только загрузилась
+    const items = doc.items.filter((item) => item.floor === floor)
+    await Promise.all(items.map((item) => this.buildItem(item, group, token)))
+  }
+
+  private async buildItem(item: Item, group: THREE.Group, token: number) {
+    const e = catalogEntry(item.type)
+    const holder = new THREE.Group()
+    holder.position.set(item.x, SLAB, item.y)
+    holder.rotation.y = (-item.rotation * Math.PI) / 180
+    const file = item.installation && e.modelInstallation ? e.modelInstallation : e.model
+    const model = file ? await loadModel(file, MODEL_ROTATION[file] ?? 0) : null
+    if (token !== this.buildToken) return
+    if (model) {
+      const m = model.clone()
+      m.scale.setScalar(fitScale(model, e.width, e.depth))
+      holder.add(m)
+    } else {
+      // точки подключения и приборы без модели — цветной блок
+      const h = Math.max(0.1, e.heightCm / 100 || 0.3)
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(e.width, h, e.depth),
+        new THREE.MeshStandardMaterial({ color: e.color }),
+      )
+      box.position.y = h / 2
+      holder.add(box)
     }
+    group.add(holder)
   }
 
   private buildPipes(doc: ProjectDoc, floors: number[]) {
