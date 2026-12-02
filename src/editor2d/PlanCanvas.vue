@@ -11,6 +11,7 @@ import { roomArea } from '../core/queries'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { useCanvasController } from './controller'
+import { pipeDrawOffset } from './pipeOffset'
 
 const editor = useEditorStore()
 const project = useProjectStore()
@@ -116,8 +117,6 @@ const editMidpoints = computed(() => {
 })
 
 // ─── Трубы ───────────────────────────────────────────────────────────────
-const KIND_OFFSET = { cold: -1, hot: 0, recirc: 1 } as const
-
 const pipes = computed(() => {
   if (!editor.layers.pipes) return []
   const out = []
@@ -128,7 +127,7 @@ const pipes = computed(() => {
     const touches = ends.from.floor === editor.floor || ends.to.floor === editor.floor
     if (runFloor !== editor.floor && !touches) continue
     // параллельные трубы разных типов рисуем рядом
-    const o = KIND_OFFSET[pipe.kind] * 4 * k.value
+    const o = pipeDrawOffset(pipe.kind, k.value)
     const path = pipePath(doc.value, pipe).map((p) => ({ x: p.x + o, y: p.y + o }))
     const editing = editor.pipeEditItemId === pipe.from || editor.pipeEditItemId === pipe.to
     out.push({

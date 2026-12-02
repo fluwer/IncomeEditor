@@ -32,6 +32,12 @@ const fail = (message: string): never => {
   throw new UserError(message)
 }
 
+/**
+ * Глубокая копия данных документа. structuredClone не подходит: в приложении документ
+ * обёрнут реактивными прокси Vue, а их structuredClone клонировать не умеет.
+ */
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value))
+
 export const ROOM_COLORS = ['#4f9d8f', '#6a8caf', '#a78bba', '#c49a6c', '#8fae6b', '#b5727a', '#6fa3c7', '#c7b26f']
 export const OUTLINE_COLOR = '#7a7f87'
 export const MIN_ROOM_AREA = 0.05
@@ -137,7 +143,7 @@ export function finalizeGeometry(doc: ProjectDoc, roomIds: Id[]): number {
 export function pasteOutline(doc: ProjectDoc, floor: number, source: Room): Room {
   if (outlineOf(doc, floor)) fail('На этаже уже есть холст')
   const room: Room = {
-    ...structuredClone(source),
+    ...clone(source),
     id: newId(),
     floor,
     kind: 'outline',
@@ -266,7 +272,7 @@ export function connect(doc: ProjectDoc, fromId: Id, kind: WaterKind, toId: Id |
     from: fromId,
     to: toId,
     kind,
-    points: sibling ? structuredClone(sibling.points) : routeFor(doc, from, to),
+    points: sibling ? clone(sibling.points) : routeFor(doc, from, to),
     riserAtSource: doc.settings.riserAtSource,
     auto: !sibling,
   }

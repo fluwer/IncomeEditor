@@ -14,6 +14,7 @@ import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { notify } from '../ui/notify'
 import { closeMenu, openMenu, promptNumber, promptState, type MenuOption } from '../ui/services'
+import { unshiftPipePoint } from './pipeOffset'
 
 /** порог выравнивания вершин по осям, px */
 const ALIGN_PX = 8
@@ -233,6 +234,12 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     if (!isSelectionAlive()) editor.select(null)
   }
 
+  /** после отмены/повтора убираем из выделения то, чего больше нет; мультивыделение сохраняем */
+  function pruneSelection() {
+    if (editor.selection && !isSelectionAlive()) editor.selection = null
+    editor.multi = editor.multi.filter((id) => findRoom(doc(), id))
+  }
+
   function isSelectionAlive(): boolean {
     const sel = editor.selection
     if (!sel) return false
@@ -367,9 +374,10 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       case 'pipe': {
         const pipe = findPipe(doc(), hit.id)!
         if (editor.pipeEditItemId && (pipe.from === editor.pipeEditItemId || pipe.to === editor.pipeEditItemId)) {
-          const index = insertIndex(pathOf(hit.id), p)
+          const at = unshiftPipePoint(pipe.kind, p, px())
+          const index = insertIndex(pathOf(hit.id), at)
           project.begin()
-          project.live((d) => cmd.insertPipePoint(d, hit.id, index, snap(p)))
+          project.live((d) => cmd.insertPipePoint(d, hit.id, index, snap(at)))
           drag = { kind: 'pipePoint', id: hit.id, index }
         } else {
           editor.select({ kind: 'item', id: pipe.from })
@@ -524,7 +532,10 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
         project.live((doc) => cmd.moveItem(doc, d.id, snap(sub(p, d.offset))))
         return
       case 'pipePoint':
-        project.live((doc) => cmd.movePipePoint(doc, d.id, d.index, snap(p)))
+        project.live((doc) => {
+          const pipe = findPipe(doc, d.id)
+          if (pipe) cmd.movePipePoint(doc, d.id, d.index, snap(unshiftPipePoint(pipe.kind, p, px())))
+        })
         return
       case 'marquee':
         overlay.marquee = { a: d.start, b: p }
@@ -641,12 +652,13 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       e.preventDefault()
       if (e.shiftKey) project.redo()
       else project.undo()
-      if (!isSelectionAlive()) editor.select(null)
+      pruneSelection()
       return
     }
     if (ctrl && code === 'KeyY') {
       e.preventDefault()
       project.redo()
+      pruneSelection()
       return
     }
     if (code === 'Escape') {

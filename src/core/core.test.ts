@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { reactive } from 'vue'
 import * as cmd from './commands'
 import { doorGeometry, findDoorPlacement } from './geometry/doors'
 import { area, centroid, ensureClockwise, isClockwise, outwardNormal } from './geometry/polygon'
@@ -173,6 +174,30 @@ describe('трубы', () => {
     const hot = cmd.connect(doc, sink.id, 'hot', coll.id)!
     cmd.movePipePoint(doc, cold.id, 0, { x: 3, y: 1 })
     expect(hot.points[0]).toEqual({ x: 3, y: 1 })
+  })
+})
+
+describe('реактивный документ (как в приложении)', () => {
+  // в приложении документ обёрнут в прокси Vue — команды не должны на этом ломаться
+  it('«общий маршрут» копирует трассу из реактивного документа', () => {
+    const { doc: plain } = twoRooms()
+    const doc = reactive(plain)
+    const sink = cmd.placeItem(doc, 'washBasin', 1, { x: 1, y: 1 })
+    const coll = cmd.placeItem(doc, 'collector', 1, { x: 4, y: 3 })
+    doc.items.find((i) => i.id === sink.id)!.sharedRoute = true
+    const cold = cmd.connect(doc, sink.id, 'cold', coll.id)!
+    cmd.movePipePoint(doc, cold.id, 0, { x: 3, y: 1 })
+    const hot = cmd.connect(doc, sink.id, 'hot', coll.id)!
+    expect(hot.points).toEqual([{ x: 3, y: 1 }])
+    expect(hot.auto).toBe(false)
+  })
+
+  it('вставка холста из реактивного буфера', () => {
+    const { doc } = twoRooms()
+    const clipboard = reactive(JSON.parse(JSON.stringify(doc.rooms[0])))
+    const pasted = cmd.pasteOutline(reactive(doc), 2, clipboard)
+    expect(pasted.floor).toBe(2)
+    expect(pasted.vertices).toHaveLength(4)
   })
 })
 
