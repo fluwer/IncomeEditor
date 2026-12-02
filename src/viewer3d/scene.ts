@@ -17,6 +17,7 @@ export interface BuildOptions {
 }
 
 const WALL_COLOR = 0xe7e2d8
+const SLAB_COLOR = 0x8a8d92
 const PIPE_RADIUS = 0.02
 const SLAB = 0.02
 
@@ -99,19 +100,26 @@ export class Scene3D {
   }
 
   private buildFloor(doc: ProjectDoc, floor: number, height: number, group: THREE.Group) {
-    // полы помещений цветом комнаты
-    for (const room of roomsOnFloor(doc, floor)) {
-      if (room.kind !== 'room') continue
+    const rooms = roomsOnFloor(doc, floor)
+    // плита под всем холстом (закрывает пол в проёмах), сверху — полы помещений цветом комнаты
+    for (const room of rooms) {
+      const isOutline = room.kind === 'outline'
       const geo = new THREE.ShapeGeometry(shape(room.vertices))
       geo.rotateX(-Math.PI / 2)
       const mesh = new THREE.Mesh(
         geo,
-        new THREE.MeshStandardMaterial({ color: room.color, side: THREE.DoubleSide, roughness: 0.9 }),
+        new THREE.MeshStandardMaterial({
+          color: isOutline ? SLAB_COLOR : room.color,
+          side: THREE.DoubleSide,
+          roughness: 0.9,
+        }),
       )
-      mesh.position.y = SLAB
+      mesh.position.y = isOutline ? SLAB / 2 : SLAB
       mesh.receiveShadow = true
       group.add(mesh)
     }
+    // пока на этаже нет помещений, холст — только контур: без комнат стены были бы сплошным блоком
+    if (!rooms.some((r) => r.kind === 'room')) return
     // стены: холст минус комнаты и проёмы, выдавленные на высоту этажа
     const wallMat = new THREE.MeshStandardMaterial({ color: WALL_COLOR, roughness: 0.85 })
     for (const poly of wallPolygons(doc, floor)) {

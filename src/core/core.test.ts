@@ -109,6 +109,16 @@ describe('проёмы', () => {
     expect(g.centerB.x).toBeCloseTo(5.1)
   })
 
+  it('смена ширины проёма: допустимая применяется, слишком широкая — отказ', () => {
+    const { doc } = twoRooms()
+    const door = cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 3 }, 0.9, 0.3)!, 0.9)
+    cmd.setDoorWidth(doc, door.id, 1.5)
+    expect(doorGeometry(doc, door, 0)!.quad[1].y - doorGeometry(doc, door, 0)!.quad[0].y).toBeCloseTo(1.5)
+    // стены по 6 м
+    expect(() => cmd.setDoorWidth(doc, door.id, 6.5)).toThrow(cmd.UserError)
+    expect(door.width).toBe(1.5)
+  })
+
   it('не ставит проём во внешнюю стену', () => {
     const { doc } = twoRooms()
     const placement = findDoorPlacement(doc, 1, { x: 0.02, y: 3 }, 0.9, 0.3)!

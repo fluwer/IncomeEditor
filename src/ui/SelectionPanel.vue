@@ -2,7 +2,9 @@
 import { computed, ref, watch } from 'vue'
 import { NButton, NColorPicker, NInput, NInputNumber, NSlider } from 'naive-ui'
 import * as cmd from '../core/commands'
+import { edgePoints } from '../core/geometry/doors'
 import { centroid } from '../core/geometry/polygon'
+import { dist } from '../core/geometry/vec'
 import { findRoom, roomArea } from '../core/queries'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
@@ -75,6 +77,14 @@ function deleteRoom() {
 }
 
 // ─── Проём ───────────────────────────────────────────────────────────────
+/** проём не может быть шире более короткой из двух стен, в которые он врезан */
+const doorMaxCm = computed(() => {
+  const d0 = door.value
+  if (!d0) return 300
+  const lengths = [edgePoints(doc.value, d0.a), edgePoints(doc.value, d0.b)].map((e) => (e ? dist(e[0], e[1]) : 0))
+  return Math.max(40, Math.floor(Math.min(...lengths) * 100))
+})
+
 function setDoorWidth(cm: number | null) {
   const d0 = door.value
   if (!d0 || !cm) return
@@ -154,7 +164,7 @@ function deletePlan() {
         size="tiny"
         :value="Math.round(door.width * 100)"
         :min="40"
-        :max="300"
+        :max="doorMaxCm"
         :step="5"
         @update:value="setDoorWidth"
       />
