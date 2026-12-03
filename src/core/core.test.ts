@@ -145,6 +145,30 @@ describe('проёмы', () => {
     expect(walls.reduce((s, poly) => s + poly.length - 1, 0)).toBe(1)
   })
 
+  it('у стены с двумя соседями проём встаёт напротив курсора, а не у ближайшего соседа', () => {
+    // кухня; справа сверху — комната через тонкую стену, справа снизу — наружная стена холста
+    const doc = createEmptyProject('p', 'Тест')
+    const outline = cmd.createRoom(doc, 1, [
+      { x: -0.2, y: -0.2 },
+      { x: 6, y: -0.2 },
+      { x: 6, y: 2.25 },
+      { x: 3.2, y: 2.25 },
+      { x: 3.2, y: 5.9 },
+      { x: 3.4, y: 7.1 },
+      { x: -0.2, y: 7.1 },
+    ])
+    const kitchen = cmd.createRoom(doc, 1, rect(0, 0, 3, 6))
+    const neighbour = cmd.createRoom(doc, 1, rect(3.1, 0, 2.7, 1.7))
+    const low = findDoorPlacement(doc, 1, { x: 3.02, y: 4.5 }, 0.9, 0.3, { autoFit: true })!
+    expect(low.valid).toBe(true)
+    expect(low.a.roomId).toBe(kitchen.id)
+    expect(low.b!.roomId).toBe(outline.id)
+    expect(low.center.y).toBeCloseTo(4.5)
+    const high = findDoorPlacement(doc, 1, { x: 3.02, y: 0.8 }, 0.9, 0.3, { autoFit: true })!
+    expect(high.valid).toBe(true)
+    expect(high.b!.roomId).toBe(neighbour.id)
+  })
+
   it('на холсте без помещений проём не ставится', () => {
     const doc = createEmptyProject('p', 'Тест')
     cmd.createRoom(doc, 1, rect(0, 0, 5, 5))

@@ -207,6 +207,9 @@ export function findDoorPlacement(
   const normal = outwardNormal(aRoom.vertices, a.index)
   const candidates = [...rooms.filter((r) => r.id !== aRoom.id), ...(outline ? [outline] : [])]
   let found: DoorPlacement | null = null
+  // лучший кандидат — тот, где проём встаёт ближе всего к курсору; при равенстве — более тонкая стена.
+  // Иначе соседняя комната выше по той же стене «перетягивает» проём к себе.
+  let foundShift = Infinity
   let foundGap = Infinity
   let reason = 'За стеной нет помещения или холста'
 
@@ -252,7 +255,11 @@ export function findDoorPlacement(
       // проём не должен пересекать третье помещение
       const middle = lerp(g.centerA, g.centerB, 0.5)
       if (rooms.some((r) => r.id !== aRoom.id && r.id !== other.id && pointInPolygon(middle, r.vertices))) continue
-      if (offset < foundGap) {
+      const shift = Math.abs(s - sWanted)
+      const closer = shift < foundShift - 0.01
+      const sameSpot = Math.abs(shift - foundShift) <= 0.01
+      if (closer || (sameSpot && offset < foundGap)) {
+        foundShift = shift
         foundGap = offset
         found = {
           valid: true,
