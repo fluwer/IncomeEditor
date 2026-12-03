@@ -106,7 +106,7 @@ const stubs = [
 
 <style scoped>
 .palette {
-  width: 216px;
+  width: 256px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -116,14 +116,6 @@ const stubs = [
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-inset-glow);
   overflow: hidden;
-}
-.palette :deep(.p-tablist-tab-list) {
-  border-color: var(--border-subtle);
-}
-.palette :deep(.p-tab) {
-  flex: 1;
-  padding: 10px 8px;
-  font-size: var(--font-size-sm);
 }
 .palette-body {
   flex: 1;
