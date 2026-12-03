@@ -1,13 +1,24 @@
-import { createDiscreteApi, darkTheme, ruRU } from 'naive-ui'
+import type { ToastServiceMethods } from 'primevue/toastservice'
 
-const { message } = createDiscreteApi(['message'], {
-  configProviderProps: { theme: darkTheme, locale: ruRU },
-  messageProviderProps: { placement: 'bottom', duration: 4000, max: 4 },
-})
+// Уведомления — Toast PrimeVue, как в CRM: toast.add({ severity, summary, life }).
+// Экземпляр useToast() передаёт App.vue (bindToast): уведомлять нужно и из стора
+// и контроллера холста, где useToast() недоступен.
+
+let toast: ToastServiceMethods | null = null
+
+export function bindToast(instance: ToastServiceMethods): void {
+  toast = instance
+}
+
+type Severity = 'success' | 'info' | 'warn' | 'error'
+
+function show(severity: Severity, summary: string, life: number): void {
+  toast?.add({ severity, summary, life })
+}
 
 export const notify = {
-  error: (text: string) => message.error(text),
-  success: (text: string) => message.success(text),
-  warning: (text: string) => message.warning(text),
-  info: (text: string) => message.info(text),
+  error: (text: string) => show('error', text, 6000),
+  success: (text: string) => show('success', text, 3000),
+  warning: (text: string) => show('warn', text, 4000),
+  info: (text: string) => show('info', text, 4000),
 }

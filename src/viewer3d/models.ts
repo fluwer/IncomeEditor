@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
+import { readToken } from '../ui/tokens'
 
 const loader = new OBJLoader()
 const cache = new Map<string, Promise<THREE.Group | null>>()
@@ -15,7 +16,11 @@ export function loadModel(file: string, rotationDeg: number): Promise<THREE.Grou
     p = loader
       .loadAsync(`${import.meta.env.BASE_URL}models/${file}`)
       .then((group) => {
-        const mat = new THREE.MeshStandardMaterial({ color: 0xf1f1f1, roughness: 0.35, metalness: 0.05 })
+        const mat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(readToken('--scene-fixture')),
+          roughness: 0.35,
+          metalness: 0.05,
+        })
         group.traverse((o) => {
           if (o instanceof THREE.Mesh) {
             o.material = mat

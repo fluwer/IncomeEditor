@@ -1,14 +1,20 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { NButton, NCheckbox, NInput, NInputNumber, NSelect } from 'naive-ui'
+import Button from 'primevue/button'
+import Checkbox from 'primevue/checkbox'
+import InputNumber from 'primevue/inputnumber'
+import InputText from 'primevue/inputtext'
+import Select from 'primevue/select'
 import * as cmd from '../core/commands'
 import { catalogEntry, CONNECTOR_FOR_KIND, RECIRC_DIAMETER, WATER_KIND_COLOR, WATER_KIND_LABEL } from '../core/catalog'
-import type { Item, WaterKind } from '../core/model'
+import type { WaterKind } from '../core/model'
 import { pipeEnds, pipeLength, isInterFloor } from '../core/pipes/routing'
 import { findItem, itemsOfType, outgoingPipe } from '../core/queries'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
+import CountBadge from './CountBadge.vue'
 import { liveEdit } from './liveEdit'
+import { tokenVar } from './tokens'
 
 const props = defineProps<{ itemId: string }>()
 
@@ -26,17 +32,27 @@ watch(
   { immediate: true },
 )
 
-const label = (it: Item) => `${it.name} | ${it.floor} этаж`
+interface TargetOption {
+  label: string
+  floor: number | null
+  value: string
+}
 
-/** куда можно подключить прибор по данному типу воды */
-function targetOptions(kind: WaterKind) {
+/** куда можно подключить прибор по данному типу воды; этаж показывается отдельно, приглушённым */
+function targetOptions(kind: WaterKind): TargetOption[] {
   const type = entry.value?.category === 'collector' ? CONNECTOR_FOR_KIND[kind] : 'collector'
   return [
-    { label: 'Не задано', value: '' },
+    { label: 'Не задано', floor: null, value: '' },
     ...itemsOfType(doc.value, type)
       .filter((i) => i.id !== props.itemId)
-      .map((i) => ({ label: label(i), value: i.id })),
+      .map((i) => ({ label: i.name, floor: i.floor, value: i.id })),
   ]
+}
+
+const collectorRowTitle: Record<WaterKind, string> = {
+  cold: 'У.В.В. (холодная)',
+  hot: 'Подключение к ГВС',
+  recirc: 'Подключение к рециркуляции',
 }
 
 const rows = computed(() => {
@@ -48,19 +64,13 @@ const rows = computed(() => {
     return {
       kind,
       title: e.category === 'collector' ? collectorRowTitle[kind] : WATER_KIND_LABEL[kind],
-      color: WATER_KIND_COLOR[kind],
+      color: tokenVar(WATER_KIND_COLOR[kind]),
       target: pipe?.to ?? '',
       diameter: kind === 'recirc' ? RECIRC_DIAMETER : (it.diameters[kind] ?? e.diameters[0]),
       length: pipe ? pipeLength(doc.value, pipe) : null,
     }
   })
 })
-
-const collectorRowTitle: Record<WaterKind, string> = {
-  cold: 'У.В.В. (холодная)',
-  hot: 'Подключение к ГВС',
-  recirc: 'Подключение к рециркуляции',
-}
 
 /** для точек подключения и коллекторов: кто к ним подключён */
 const incoming = computed(() =>
@@ -110,97 +120,159 @@ function remove() {
 function togglePipeEdit() {
   editor.pipeEditItemId = editor.pipeEditItemId === props.itemId ? null : props.itemId
 }
+
+const isPipeEdit = computed(() => editor.pipeEditItemId === props.itemId)
 </script>
 
 <template>
   <section v-if="item && entry" class="panel">
-    <div class="panel-title">
-      {{ entry.category === 'collector' ? 'Свойства коллектора' : `Свойства объекта: ${entry.name}` }}
-    </div>
-    <div class="field col">
-      <span>Имя</span>
-      <n-input v-model:value="nameDraft" size="tiny" @blur="applyName" @keyup.enter="applyName" />
+    <div class="panel-title">{{ entry.category === 'collector' ? 'Коллектор' : entry.name }}</div>
+    <div class="kit-field">
+      <label class="kit-label" for="item-name">Название</label>
+      <InputText id="item-name" v-model="nameDraft" size="small" fluid @blur="applyName" @keydown.enter="applyName" />
     </div>
     <div class="field">
       <span>Габариты, м</span>
       <b>{{ entry.width }} × {{ entry.depth }}</b>
     </div>
     <div class="field">
-      <span>Высота над полом, см</span>
-      <n-input-number size="tiny" :value="item.heightCm" :min="0" :max="300" :step="5" @update:value="setHeight" />
+      <label for="item-height">Высота над полом, см</label>
+      <InputNumber
+        input-id="item-height"
+        :model-value="item.heightCm"
+        :min="0"
+        :max="300"
+        :step="5"
+        show-buttons
+        size="small"
+        @update:model-value="setHeight"
+      />
     </div>
 
-    <div v-for="row in rows" :key="row.kind" class="water">
-      <div class="water-title" :style="{ borderColor: row.color }">{{ row.title }}</div>
-      <n-select
-        size="tiny"
-        :value="row.target"
+    <div v-for="row in rows" :key="row.kind" class="water v2-nested">
+      <div class="water-title">
+        <span class="water-dot" :style="{ background: row.color }" />
+        {{ row.title }}
+      </div>
+      <Select
+        :model-value="row.target"
         :options="targetOptions(row.kind)"
-        @update:value="(v: string) => connect(row.kind, v)"
-      />
+        option-label="label"
+        option-value="value"
+        placeholder="Не задано"
+        size="small"
+        fluid
+        :aria-label="row.title"
+        @update:model-value="(v: string) => connect(row.kind, v)"
+      >
+        <template #option="{ option }">
+          <span class="option">
+            <span>{{ option.label }}</span>
+            <span v-if="option.floor !== null" class="option-floor">{{ option.floor }} этаж</span>
+          </span>
+        </template>
+      </Select>
       <div class="field">
         <span>Диаметр, мм</span>
-        <n-select
-          size="tiny"
-          style="width: 80px"
+        <Select
+          :model-value="row.diameter"
+          :options="row.kind === 'recirc' ? [RECIRC_DIAMETER] : entry.diameters"
           :disabled="row.kind === 'recirc'"
-          :value="row.diameter"
-          :options="(row.kind === 'recirc' ? [RECIRC_DIAMETER] : entry.diameters).map((d) => ({ label: String(d), value: d }))"
-          @update:value="(v: number) => setDiameter(row.kind, v)"
+          size="small"
+          class="diameter"
+          aria-label="Диаметр, мм"
+          @update:model-value="(v: number) => setDiameter(row.kind, v)"
         />
       </div>
       <div v-if="entry.category === 'collector'" class="field">
         <span>Тип обвязки</span>
-        <span class="muted">N1 (в разработке)</span>
+        <span class="muted">N1, в разработке</span>
       </div>
       <div v-if="row.length" class="field">
         <span>Метраж трубы</span>
-        <b>
-          {{ row.length.total.toFixed(2) }} м
-          <span v-if="row.length.vertical" class="muted">(в т.ч. по вертикали {{ row.length.vertical.toFixed(2) }})</span>
-        </b>
+        <span class="length">
+          <b>{{ row.length.total.toFixed(2) }} м</b>
+          <span v-if="row.length.vertical" class="muted">по вертикали {{ row.length.vertical.toFixed(2) }} м</span>
+        </span>
       </div>
     </div>
 
-    <div v-if="incoming.length" class="water">
-      <div class="water-title">Подключено: {{ incoming.length }}</div>
+    <div v-if="incoming.length" class="water v2-nested">
+      <div class="water-title">Подключено <CountBadge :value="incoming.length" /></div>
       <div v-for="x in incoming" :key="x.pipe.id" class="field">
-        <span :style="{ color: WATER_KIND_COLOR[x.pipe.kind] }">● {{ x.from!.name }}</span>
+        <span class="incoming">
+          <span class="water-dot" :style="{ background: tokenVar(WATER_KIND_COLOR[x.pipe.kind]) }" />
+          {{ x.from!.name }}
+        </span>
         <span>{{ pipeLength(doc, x.pipe).total.toFixed(2) }} м</span>
       </div>
     </div>
 
     <template v-if="entry.category === 'consumer'">
-      <n-checkbox :checked="item.builtIn" @update:checked="(v: boolean) => setFlag('builtIn', v)">Встройка</n-checkbox>
-      <n-checkbox
-        v-if="entry.installation"
-        :checked="item.installation"
-        @update:checked="(v: boolean) => setFlag('installation', v)"
-      >
+      <label class="check">
+        <Checkbox :model-value="item.builtIn" binary @update:model-value="(v: boolean) => setFlag('builtIn', v)" />
+        Встройка
+      </label>
+      <label v-if="entry.installation" class="check">
+        <Checkbox
+          :model-value="item.installation"
+          binary
+          @update:model-value="(v: boolean) => setFlag('installation', v)"
+        />
         Инсталляция
-      </n-checkbox>
-      <n-checkbox
-        v-if="entry.sharedRoute"
-        :checked="item.sharedRoute"
-        @update:checked="(v: boolean) => setFlag('sharedRoute', v)"
-      >
+      </label>
+      <label v-if="entry.sharedRoute" class="check">
+        <Checkbox
+          :model-value="item.sharedRoute"
+          binary
+          @update:model-value="(v: boolean) => setFlag('sharedRoute', v)"
+        />
         Общий маршрут труб
-      </n-checkbox>
+      </label>
     </template>
 
     <div v-if="hasPipes" class="buttons">
-      <n-button size="tiny" :type="editor.pipeEditItemId === item.id ? 'primary' : 'default'" @click="togglePipeEdit">
-        {{ editor.pipeEditItemId === item.id ? 'Зафиксировать трассы' : 'Редактировать трассы' }}
-      </n-button>
-      <n-button size="tiny" @click="project.run((d) => cmd.resetPipeRoutes(d, item!.id))">Сбросить трассы</n-button>
-      <n-button v-if="hasInterFloor" size="tiny" @click="project.run((d) => cmd.flipRiser(d, item!.id))">
-        Изменить направление спуска
-      </n-button>
+      <Button
+        :label="isPipeEdit ? 'Зафиксировать трассы' : 'Редактировать трассы'"
+        :icon="isPipeEdit ? 'pi pi-lock' : 'pi pi-pencil'"
+        :severity="isPipeEdit ? undefined : 'secondary'"
+        size="small"
+        @click="togglePipeEdit"
+      />
+      <Button
+        label="Сбросить трассы"
+        icon="pi pi-replay"
+        severity="secondary"
+        size="small"
+        @click="project.run((d) => cmd.resetPipeRoutes(d, item!.id))"
+      />
+      <Button
+        v-if="hasInterFloor"
+        label="Изменить направление спуска"
+        icon="pi pi-arrow-right-arrow-left"
+        severity="secondary"
+        size="small"
+        @click="project.run((d) => cmd.flipRiser(d, item!.id))"
+      />
     </div>
     <div class="buttons">
-      <n-button size="tiny" @click="project.run((d) => cmd.rotateItem(d, item!.id, 45))">↻ 45°</n-button>
-      <n-button size="tiny" @click="project.run((d) => cmd.rotateItem(d, item!.id, 90))">↻ 90°</n-button>
-      <n-button size="tiny" type="error" ghost @click="remove">Удалить</n-button>
+      <Button
+        label="45°"
+        icon="pi pi-refresh"
+        severity="secondary"
+        size="small"
+        aria-label="Повернуть на 45°"
+        @click="project.run((d) => cmd.rotateItem(d, item!.id, 45))"
+      />
+      <Button
+        label="90°"
+        icon="pi pi-refresh"
+        severity="secondary"
+        size="small"
+        aria-label="Повернуть на 90°"
+        @click="project.run((d) => cmd.rotateItem(d, item!.id, 90))"
+      />
+      <Button label="Удалить" icon="pi pi-trash" severity="danger" text size="small" @click="remove" />
     </div>
   </section>
 </template>
@@ -209,19 +281,45 @@ function togglePipeEdit() {
 .water {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px;
-  background: #25272b;
-  border-radius: 4px;
+  gap: 8px;
+  padding: 10px;
 }
 .water-title {
-  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-size-sm);
   font-weight: 600;
-  border-left: 3px solid #6b7280;
-  padding-left: 6px;
 }
+.water-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.option {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.option-floor,
 .muted {
-  color: #9ca3af;
-  font-weight: normal;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+.diameter {
+  width: 96px;
+}
+.length {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.incoming {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-secondary);
 }
 </style>

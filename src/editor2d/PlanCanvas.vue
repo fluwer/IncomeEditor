@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { NButton } from 'naive-ui'
+import Button from 'primevue/button'
 import { catalogEntry, WATER_KIND_COLOR } from '../core/catalog'
 import { doorGeometry } from '../core/geometry/doors'
 import { centroid, outwardNormal } from '../core/geometry/polygon'
@@ -12,6 +12,7 @@ import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { useCanvasController } from './controller'
 import { pipeDrawOffset } from './pipeOffset'
+import { tokenVar } from '../ui/tokens'
 
 const editor = useEditorStore()
 const project = useProjectStore()
@@ -133,7 +134,7 @@ const pipes = computed(() => {
     out.push({
       pipe,
       path,
-      color: WATER_KIND_COLOR[pipe.kind],
+      color: tokenVar(WATER_KIND_COLOR[pipe.kind]),
       faded: runFloor !== editor.floor,
       riser: riserPoint(doc.value, pipe),
       editing,
@@ -146,7 +147,7 @@ const pipes = computed(() => {
 // ─── Приборы ─────────────────────────────────────────────────────────────
 const itemView = (type: string) => {
   const e = catalogEntry(type)
-  return { w: e.width, d: e.depth, color: e.color, short: e.short }
+  return { w: e.width, d: e.depth, color: tokenVar(e.colorToken), short: e.short }
 }
 const isItemSelected = (id: string) => editor.selection?.kind === 'item' && editor.selection.id === id
 
@@ -260,7 +261,7 @@ const cursorClass = computed(() => {
             :y="-itemView(it.type).d / 2"
             :width="itemView(it.type).w"
             :height="itemView(it.type).d"
-            :fill="itemView(it.type).color"
+            :style="{ fill: itemView(it.type).color }"
           />
         </g>
       </g>
@@ -272,9 +273,9 @@ const cursorClass = computed(() => {
         :points="pts(r.vertices)"
         :fill="r.color"
         :fill-opacity="roomFill(r)"
-        :stroke="isRoomSelected(r) ? '#facc15' : r.color"
+        :style="{ stroke: isRoomSelected(r) ? 'var(--accent)' : r.color }"
         class="room"
-        :class="{ outline: r.kind === 'outline', selected: isRoomSelected(r) }"
+        :class="{ 'is-outline': r.kind === 'outline', selected: isRoomSelected(r) }"
         data-hit="room"
         :data-id="r.id"
       />
@@ -296,11 +297,11 @@ const cursorClass = computed(() => {
         <polyline
           :points="pts(p.path)"
           class="pipe"
-          :stroke="p.color"
+          :style="{ stroke: p.color }"
           :stroke-dasharray="p.faded ? `${6 * k} ${4 * k}` : undefined"
           :stroke-width="p.editing ? 3 * k : 2 * k"
         />
-        <circle v-if="p.riser" :cx="p.riser.x" :cy="p.riser.y" :r="6 * k" class="riser" :stroke="p.color" />
+        <circle v-if="p.riser" :cx="p.riser.x" :cy="p.riser.y" :r="6 * k" class="riser" :style="{ stroke: p.color }" />
         <circle
           v-for="(pt, i) in p.points"
           :key="i"
@@ -308,7 +309,7 @@ const cursorClass = computed(() => {
           :cy="pt.y"
           :r="5 * k"
           class="pipe-point"
-          :fill="p.color"
+          :style="{ fill: p.color }"
           data-hit="pipePoint"
           :data-id="p.pipe.id"
           :data-index="i"
@@ -329,7 +330,7 @@ const cursorClass = computed(() => {
           :y="-itemView(it.type).d / 2"
           :width="itemView(it.type).w"
           :height="itemView(it.type).d"
-          :fill="itemView(it.type).color"
+          :style="{ fill: itemView(it.type).color }"
           :class="{ selected: isItemSelected(it.id) }"
         />
         <!-- задняя сторона (к стене) -->
@@ -464,7 +465,7 @@ const cursorClass = computed(() => {
           :y="-itemPreview.d / 2"
           :width="itemPreview.w"
           :height="itemPreview.d"
-          :fill="itemPreview.color"
+          :style="{ fill: itemPreview.color }"
           :class="{ invalid: !itemPreview.valid }"
         />
         <text :y="-itemPreview.d / 2 - 6 * k" :font-size="10 * k" text-anchor="middle" class="label">
@@ -481,15 +482,32 @@ const cursorClass = computed(() => {
       </g>
     </svg>
 
-    <div v-if="hint" class="hint">
-      <span>{{ hint }}</span>
-      <n-button v-if="editor.mode === 'drawPolygon'" size="tiny" type="primary" @click="ctl.closeContour">
-        Сомкнуть контур
-      </n-button>
-      <n-button v-if="editor.mode !== 'idle'" size="tiny" @click="ctl.cancelDrawing">
-        {{ editor.mode === 'editRoom' ? 'Готово' : 'Закончить' }}
-      </n-button>
-      <n-button v-if="editor.pipeEditItemId" size="tiny" @click="editor.pipeEditItemId = null">Зафиксировать</n-button>
+    <div v-if="hint" class="hint v2-card">
+      <span class="hint-text">{{ hint }}</span>
+      <div class="hint-actions">
+        <Button
+          v-if="editor.mode === 'drawPolygon'"
+          size="small"
+          label="Сомкнуть контур"
+          icon="pi pi-check"
+          @click="ctl.closeContour"
+        />
+        <Button
+          v-if="editor.mode !== 'idle'"
+          size="small"
+          severity="secondary"
+          :label="editor.mode === 'editRoom' ? 'Готово' : 'Закончить'"
+          @click="ctl.cancelDrawing"
+        />
+        <Button
+          v-if="editor.pipeEditItemId"
+          size="small"
+          severity="secondary"
+          label="Зафиксировать"
+          icon="pi pi-lock"
+          @click="editor.pipeEditItemId = null"
+        />
+      </div>
     </div>
   </div>
 </template>
@@ -499,7 +517,7 @@ const cursorClass = computed(() => {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: #2b2d31;
+  background: var(--plan-bg);
 }
 .svg {
   width: 100%;
@@ -507,28 +525,29 @@ const cursorClass = computed(() => {
   display: block;
   touch-action: none;
   user-select: none;
+  font-family: var(--sans);
 }
 .svg.crosshair {
   cursor: crosshair;
 }
-.svg.move .room:not(.outline),
+.svg.move .room:not(.is-outline),
 .svg .item {
   cursor: move;
 }
 .grid-minor {
   fill: none;
-  stroke: #34373c;
+  stroke: var(--plan-grid-minor);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
 .grid-major {
   fill: none;
-  stroke: #3e4248;
+  stroke: var(--plan-grid-major);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
 .axis {
-  stroke: #4a4f57;
+  stroke: var(--plan-axis);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
@@ -541,37 +560,38 @@ const cursorClass = computed(() => {
   vector-effect: non-scaling-stroke;
   stroke-linejoin: round;
 }
-.room.outline {
+/* не .outline: в Tailwind это утилита (CSS-outline вокруг элемента) */
+.room.is-outline {
   stroke-dasharray: 6 4;
 }
 .room.selected {
   stroke-width: 2.5;
 }
 .selected-outline {
-  stroke: #facc15;
+  stroke: var(--accent);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 .door {
-  fill: #d6c7a1;
-  stroke: #8a7a55;
+  fill: var(--plan-door);
+  stroke: var(--plan-door-stroke);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
 .door.selected {
-  stroke: #facc15;
+  stroke: var(--accent);
   stroke-width: 2;
 }
 .door-preview {
-  fill: rgba(34, 197, 94, 0.6);
-  stroke: #22c55e;
+  fill: color-mix(in srgb, var(--status-success) 60%, transparent);
+  stroke: var(--status-success);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
 .door-preview.invalid {
-  fill: rgba(239, 68, 68, 0.6);
-  stroke: #ef4444;
+  fill: color-mix(in srgb, var(--status-danger) 60%, transparent);
+  stroke: var(--status-danger);
 }
 .pipe {
   fill: none;
@@ -587,29 +607,29 @@ const cursorClass = computed(() => {
   cursor: pointer;
 }
 .riser {
-  fill: #2b2d31;
+  fill: var(--plan-bg);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
 .pipe-point {
-  stroke: #fff;
+  stroke: var(--text-primary);
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
   cursor: grab;
 }
 .item rect {
   fill-opacity: 0.85;
-  stroke: #1f2125;
+  stroke: var(--plan-item-stroke);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
 .item rect.selected {
-  stroke: #facc15;
+  stroke: var(--accent);
   stroke-width: 2.5;
 }
 .item-back {
-  stroke: #1f2125;
+  stroke: var(--plan-item-stroke);
   stroke-width: 3;
   vector-effect: non-scaling-stroke;
 }
@@ -618,49 +638,48 @@ const cursorClass = computed(() => {
 }
 .item-preview rect {
   fill-opacity: 0.45;
-  stroke: #22c55e;
+  stroke: var(--status-success);
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
 }
 .item-preview rect.invalid {
-  stroke: #ef4444;
+  stroke: var(--status-danger);
 }
 .label {
-  fill: #e5e7eb;
+  fill: var(--text-primary);
   paint-order: stroke;
-  stroke: #1f2125;
+  stroke: var(--plan-label-halo);
   /* обводка в мировых единицах: non-scaling-stroke на тексте Chrome рисует с артефактами */
   stroke-width: calc(var(--k) * 3px);
   stroke-linejoin: round;
   pointer-events: none;
-  font-family: system-ui, sans-serif;
 }
 .room-label {
   font-weight: 600;
 }
 .edge-label {
-  fill: #cbd5e1;
+  fill: var(--text-secondary);
 }
 .edge-hit {
   stroke: transparent;
   cursor: copy;
 }
 .midpoint {
-  fill: #0ea5e9;
-  stroke: #fff;
-  stroke-width: 1;
+  fill: var(--surface-dark);
+  stroke: var(--accent);
+  stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
   cursor: grab;
 }
 .vertex {
-  fill: #facc15;
-  stroke: #1f2125;
+  fill: var(--accent);
+  stroke: var(--plan-bg);
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
   cursor: grab;
 }
 .guide {
-  stroke: #f472b6;
+  stroke: var(--status-help);
   stroke-width: 1;
   stroke-dasharray: 4 4;
   vector-effect: non-scaling-stroke;
@@ -668,32 +687,32 @@ const cursorClass = computed(() => {
 }
 .draw-line {
   fill: none;
-  stroke: #22d3ee;
+  stroke: var(--accent);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
 .draw-point {
-  fill: #22d3ee;
+  fill: var(--accent);
   pointer-events: none;
 }
 .draw-start {
-  fill: #22d3ee;
-  stroke: #fff;
+  fill: var(--accent);
+  stroke: var(--text-primary);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
   cursor: pointer;
 }
 .draw-rect {
-  fill: rgba(34, 211, 238, 0.15);
-  stroke: #22d3ee;
+  fill: color-mix(in srgb, var(--accent) 15%, transparent);
+  stroke: var(--accent);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
 .marquee {
-  fill: rgba(59, 130, 246, 0.12);
-  stroke: #3b82f6;
+  fill: color-mix(in srgb, var(--accent) 12%, transparent);
+  stroke: var(--accent);
   stroke-width: 1;
   stroke-dasharray: 4 3;
   vector-effect: non-scaling-stroke;
@@ -705,16 +724,19 @@ const cursorClass = computed(() => {
   left: 50%;
   transform: translateX(-50%);
   display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 6px 12px;
-  background: rgba(24, 25, 28, 0.92);
-  border: 1px solid #f59e0b;
-  border-radius: 6px;
-  color: #fde68a;
-  font-size: 12px;
-  max-width: calc(100% - 40px);
   flex-wrap: wrap;
   justify-content: center;
+  gap: 8px 12px;
+  align-items: center;
+  max-width: calc(100% - 40px);
+  padding: 8px 12px;
+}
+.hint-text {
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+.hint-actions {
+  display: flex;
+  gap: 6px;
 }
 </style>

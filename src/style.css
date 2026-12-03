@@ -1,0 +1,467 @@
+/* Скопировано из income-smets-crm/src/style.css — синхронизировать вручную.
+   Отличия: шрифты Geist лежат в src/assets (редактор собирается с относительным base),
+   в конце — токены редактора (план, 3D-сцена, вода, приборы). */
+@import "tailwindcss";
+
+/* Geist — шрифт портала. Захощен у себя, чтобы не зависеть от Google Fonts.
+   Вариативный: один файл на все веса 100–900, разбит по наборам символов
+   (unicode-range) — браузер качает только нужные. Файлы — Google Fonts, Geist v5. */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./assets/fonts/geist/geist-cyrillic-ext.woff2') format('woff2');
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./assets/fonts/geist/geist-cyrillic.woff2') format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./assets/fonts/geist/geist-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./assets/fonts/geist/geist-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Tailwind 4: rebind `dark:` variant to our `.dark-mode` class on <html>
+   (instead of OS prefers-color-scheme). Required for theme toggle. */
+@custom-variant dark (&:where(.dark-mode, .dark-mode *));
+
+/* :root = LIGHT theme defaults.
+   .dark-mode = DARK theme overrides (applied on <html>).
+   Палитра: Tailwind zinc + indigo (референс 3daistudio.com), справочник — страница /ui-kit. */
+:root {
+  color-scheme: light;
+
+  --surface-darkest: #f4f4f5;
+  --surface-dark: #ffffff;
+  --surface-mid: #f4f4f5;
+  --purple-medium: #e0e7ff;
+  --accent: #4f46e5;
+  --accent-pink: #6366f1;
+  --accent-2: #4338ca;
+
+  --text-primary: #18181b;
+  --text-secondary: #3f3f46;
+  /* чуть темнее zinc-500 (#71717a): тот на фоне страницы даёт 4.4, ниже AA */
+  --text-muted: #6a6a73;
+  --text-black: #000000;
+
+  --danger: #dc2626;
+  --status-warn: #a16207;
+  --status-info: #2563eb;
+  --status-help: #7c3aed;
+  --status-success: #15803d;
+  --status-danger: #dc2626;
+
+  --border-subtle: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --border-hover: #a1a1aa;
+  --surface-card-hover: #fafafa;
+  --text-on-accent: #ffffff;
+
+  /* Шапка и боковое меню оболочки */
+  --header-bg: #ffffff;
+  --header-border: #e4e4e7;
+
+  /* Цвета с контрастом текста не ниже 4.5 на карточке */
+  --accent-fill: #4f46e5;            /* заливка акцентом под белым текстом */
+  --on-accent-fill: #ffffff;
+  --row-hover: var(--surface-card-hover); /* подсветка строки/плитки при наведении */
+  --data-positive: #15803d;          /* доход, успех, «готово» */
+  --data-negative: #dc2626;          /* расход, ошибка, «удалено» */
+  --data-warn: #b45309;              /* на проверке, предупреждение */
+  --data-orange: #c2410c;            /* превышение, внимание в сметах */
+  --data-info: #2563eb;
+  --spec-plumbing: #2563eb;          /* плашки специализаций файлов */
+  --spec-electrical: #b45309;
+  --spec-ventilation: #7c3aed;
+  /* части одного дробления контура ТП; не пересекаются со смысловыми цветами */
+  --contour-group-1: #2563eb;
+  --contour-group-2: #0f766e;
+  --contour-group-3: #7c3aed;
+  --contour-group-4: #db2777;
+  --contour-group-5: #4d7c0f;
+  --contour-group-tint: 8%;
+  --map-action: #4f46e5;             /* кнопка в попапе метки на карте */
+  --file-row-bg: var(--surface-mid); /* строка файла в окне: --surface-dark там совпадает с фоном окна */
+  --marking-row-bg: var(--surface-dark); /* строки маркировки: --surface-mid тут совпадает с фоном страницы */
+
+  /* Скругления: кнопки и поля 8px, карточки 12px, крупные панели 16px */
+  --radius-lg: 0.5rem;
+  --radius-card: 12px;
+  --radius-panel: 16px;
+  --radius-field: 8px;
+  --shadow-card-hover: 0 25px 50px -12px rgb(79 70 229 / 0.12);
+  --shadow-inset-glow: inset 0 1px 0 0 rgba(255, 255, 255, 0.6);
+
+  --sans: 'Geist', system-ui, 'Segoe UI', Roboto, sans-serif;
+
+  /* Типографика — единая шкала размеров шрифта.
+     Одинакова в light/dark (меняются только цвета), поэтому объявлена один раз тут.
+
+     Сейчас по всему проекту ~730 мест с захардкоженным font-size (9–48px),
+     набранных вручную в разных компонентах без единого стандарта.
+     При переносе хардкода на токены — конвертировать по этой таблице
+     (значения токенов чуть крупнее старых, чтобы решить жалобы на мелкий шрифт):
+
+       было (px)         →  токен                  →  стало (px)
+       8, 9               →  --font-size-2xs         11
+       10, 11              →  --font-size-xs          12
+       12                  →  --font-size-sm          13   (самый массовый размер, 343 места)
+       13, 14 (база)       →  --font-size-base        14
+       15                  →  --font-size-md          15
+       16                  →  --font-size-lg          16
+       18                  →  --font-size-xl          18
+       20, 22               →  --font-size-2xl         20
+       24, 26               →  --font-size-3xl         24
+       32                  →  --font-size-4xl          32
+       48                  →  --font-size-5xl          48
+
+     Переносить постепенно, компонент за компонентом — заменяя
+     `font-size: 12px` на `font-size: var(--font-size-sm)` и т.д. */
+  --font-size-2xs: 11px;
+  --font-size-xs: 12px;
+  --font-size-sm: 13px;
+  --font-size-base: 14px;
+  --font-size-md: 15px;
+  --font-size-lg: 16px;
+  --font-size-xl: 18px;
+  --font-size-2xl: 20px;
+  --font-size-3xl: 24px;
+  --font-size-4xl: 32px;
+  --font-size-5xl: 48px;
+}
+
+/* Окно создания сметы (шаг «Исходные данные») широкое, с плотными таблицами —
+   внутри него шрифты читаются на ступень крупнее. Компоненты внутри берут размеры
+   из тех же токенов, поэтому в них ничего не переопределяется. */
+.estimate-dialog {
+  --font-size-xs: 13px;
+  --font-size-sm: 14px;
+  --font-size-base: 15px;
+}
+/* Окно на весь экран: колонка «заголовок — тело — футер», тело прокручивается, углы без скругления. */
+.estimate-dialog.p-dialog {
+  display: flex;
+  flex-direction: column;
+  border-radius: 0;
+}
+.estimate-dialog .p-dialog-content {
+  flex: 1;
+  min-height: 0;
+}
+.estimate-dialog .p-inputtext,
+.estimate-dialog .p-select-label,
+.estimate-dialog .p-select-option {
+  font-size: var(--font-size-sm);
+}
+
+/* Поля PrimeVue во flex/grid-рядах: без этого <input> не сжимается уже своей
+   собственной ширины (~200px), ряд вылезает за край и диалог прокручивается вбок.
+   В слое base, чтобы утилиты Tailwind (min-w-[…]) и inline-стили брали верх. */
+@layer base {
+  .p-inputtext,
+  .p-inputnumber,
+  .p-datepicker,
+  .p-select,
+  .p-password {
+    min-width: 0;
+  }
+}
+
+.dark-mode {
+  color-scheme: dark;
+
+  --surface-darkest: #09090b;
+  --surface-dark: #18181b;
+  --surface-mid: #27272a;
+  --purple-medium: rgb(99 102 241 / 0.24);
+  /* indigo-400, а не 500: акцент в основном работает цветом текста, 500 на карточке не дотягивает до AA */
+  --accent: #818cf8;
+  --accent-pink: #a5b4fc;
+  --accent-2: #a5b4fc;
+
+  --text-primary: #fafafa;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
+
+  --danger: #f87171;
+  --status-warn: #facc15;
+  --status-info: #60a5fa;
+  --status-help: #a78bfa;
+  --status-success: #4ade80;
+  --status-danger: #f87171;
+
+  --border-subtle: #27272a;
+  --border-strong: #3f3f46;
+  --border-hover: #52525b;
+  --surface-card-hover: #1f1f23;
+  --text-on-accent: #ffffff;
+
+  --header-bg: #09090b;
+  --header-border: #27272a;
+
+  --data-positive: #4ade80;
+  --data-negative: #f87171;
+  --data-warn: #fbbf24;
+  --data-orange: #fb923c;
+  --data-info: #60a5fa;
+  --spec-plumbing: #60a5fa;
+  --spec-electrical: #fbbf24;
+  --spec-ventilation: #a78bfa;
+  --contour-group-1: #60a5fa;
+  --contour-group-2: #2dd4bf;
+  --contour-group-3: #a78bfa;
+  --contour-group-4: #f472b6;
+  --contour-group-5: #a3e635;
+  --contour-group-tint: 12%;
+
+  --shadow-card-hover: 0 25px 50px -12px rgb(99 102 241 / 0.1);
+  --shadow-inset-glow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07);
+}
+
+html,
+body {
+  font: var(--font-size-base) / 1.45 var(--sans);
+  color: var(--text-primary);
+  background: var(--surface-darkest);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  margin: 0;
+  padding: 0;
+}
+
+#app {
+  width: 100%;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+/* Убираем лишние margin у заголовков в CRM-контексте */
+h1, h2, h3 {
+  margin: 0;
+}
+
+p {
+  margin: 0;
+}
+
+/* PrimeVue Tabs — наследуем фон от обёртки */
+.p-tabs,
+.p-tablist,
+.p-tabpanels {
+  background: inherit !important;
+}
+
+/* PrimeVue Accordion: контент — элемент сетки, без min-width: 0
+   растягивается по длинному имени файла и даёт горизонтальный скролл. */
+.p-accordioncontent-wrapper {
+  min-width: 0;
+}
+
+/* Filter chips — единый soft-tint вид активного фильтра в проекте.
+   Применяется к двум паттернам:
+   1) PrimeVue SelectButton — выбранная кнопка через .p-togglebutton-checked
+   2) PrimeVue Button с классом .filter-chip-active (для toolbar'ов с переключаемой severity) */
+
+/* SelectButton: при большом числе опций переносим на следующий ряд,
+   но текст внутри одной кнопки не ломаем (без многострочных лейблов). */
+.p-selectbutton {
+  flex-wrap: wrap;
+}
+.p-selectbutton .p-togglebutton,
+.p-selectbutton .p-togglebutton .p-togglebutton-label,
+.p-selectbutton .p-togglebutton .p-togglebutton-content {
+  white-space: nowrap;
+}
+
+/* SelectButton: невыбранные — заметны на белом фоне светлой темы */
+.p-selectbutton .p-togglebutton:not(.p-togglebutton-checked) {
+  background: var(--surface-mid);
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+}
+.p-selectbutton .p-togglebutton:not(.p-togglebutton-checked):hover {
+  background: var(--surface-card-hover);
+  color: var(--text-primary);
+}
+
+/* SelectButton: выбранная — soft tint лавандовый */
+.p-selectbutton .p-togglebutton.p-togglebutton-checked,
+.p-selectbutton .p-togglebutton.p-togglebutton-checked:hover {
+  background: var(--purple-medium);
+  color: var(--text-primary);
+  border-color: var(--purple-medium);
+}
+/* Aura у checked-кнопки рисует внутреннюю "пилюлю" через .p-togglebutton-content — убираем */
+.p-selectbutton .p-togglebutton.p-togglebutton-checked .p-togglebutton-content {
+  background: transparent;
+}
+
+/* Button.filter-chip-active — тот же soft tint для toolbar-кнопок-фильтров.
+   Перебивает любую severity (primary/danger/info/warn) у активной кнопки. */
+.p-button.filter-chip-active,
+.p-button.filter-chip-active:hover,
+.p-button.filter-chip-active:focus,
+.p-button.filter-chip-active:active {
+  background: var(--purple-medium);
+  color: var(--text-primary);
+  border-color: var(--purple-medium);
+}
+
+/* Действия в строке таблицы (Button class="row-action": удалить, изменить) — только
+   при наведении на строку или фокусе внутри неё, чтобы список не пестрел кнопками.
+   На сенсорных экранах наведения нет — там видны всегда. */
+@media (hover: hover) {
+  .p-datatable-tbody > tr .row-action {
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .p-datatable-tbody > tr:hover .row-action,
+  .p-datatable-tbody > tr:focus-within .row-action {
+    opacity: 1;
+  }
+}
+
+/* Тег статуса ветки (statusTagStyle в src/enums/index.ts): тонированная заливка и текст
+   цвета статуса, как у тегов ролей. Белый на насыщенном жёлтом и оранжевом не читается.
+   Стиль у тега инлайновый — отсюда селектор по атрибуту и !important. */
+[style*="--status-c"] {
+  background: color-mix(in srgb, var(--status-c) 16%, transparent) !important;
+  color: color-mix(in srgb, var(--status-c) 62%, #000) !important;
+}
+.dark-mode [style*="--status-c"] {
+  background: color-mix(in srgb, var(--status-c) 22%, transparent) !important;
+  color: color-mix(in srgb, var(--status-c) 70%, #fff) !important;
+}
+
+/* Фильтр папок в карточках заказчика и сотрудника: 14 вариантов не помещаются в одну
+   сегментную полосу и разваливаются лесенкой — поэтому ряд отдельных чипов. */
+.status-filter.p-selectbutton {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.status-filter .p-togglebutton {
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: var(--p-form-field-border-radius) !important;
+}
+
+/* Карточка и вложенный блок */
+.v2-card {
+  background: var(--surface-dark);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-inset-glow);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.v2-card--hover:hover {
+  border-color: var(--border-hover);
+  box-shadow: var(--shadow-card-hover), var(--shadow-inset-glow);
+}
+.v2-nested {
+  background: var(--surface-darkest);
+  border: 1px solid var(--border-subtle);
+  border-radius: calc(var(--radius-card) - 1px);
+}
+
+/* Скроллбар: нейтральный, акцент только на hover */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--surface-darkest);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent);
+}
+
+/* Раскладка страницы-справочника /ui-kit (общая для всех разделов) */
+.kit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  gap: 16px;
+}
+.kit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.kit-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.kit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.kit-label {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+/* ─── Токены редактора ─────────────────────────────────────────────────────
+   Только тёмная тема: <html> всегда с классом .dark-mode (index.html).
+   Значения — палитра zinc и смысловые токены CRM выше. */
+.dark-mode {
+  /* План (2D) */
+  --plan-bg: var(--surface-darkest);
+  --plan-grid-minor: #18181b;        /* zinc-900 */
+  --plan-grid-major: #27272a;        /* zinc-800 */
+  --plan-axis: #3f3f46;              /* zinc-700 */
+  --plan-label-halo: var(--surface-darkest);
+  --plan-outline: #71717a;           /* zinc-500: контур холста */
+  --plan-door: #a1a1aa;              /* zinc-400 */
+  --plan-door-stroke: #52525b;       /* zinc-600 */
+  --plan-item-stroke: var(--surface-darkest);
+
+  /* 3D-сцена */
+  --scene-bg: var(--surface-darkest);
+  --scene-grid-major: #3f3f46;       /* zinc-700 */
+  --scene-grid-minor: #27272a;       /* zinc-800 */
+  --scene-wall: #d4d4d8;             /* zinc-300 */
+  --scene-slab: #52525b;             /* zinc-600 */
+  --scene-edge: #71717a;             /* zinc-500 */
+  --scene-fixture: #f4f4f5;          /* zinc-100: сантехника */
+
+  /* Вода */
+  --water-cold: var(--status-info);
+  --water-hot: var(--status-danger);
+  --water-recirc: var(--status-warn);
+
+  /* Приборы на плане */
+  --item-consumer: #a1a1aa;          /* zinc-400 */
+  --item-collector: var(--data-warn);
+  --item-inlet: var(--water-cold);
+  --item-hot: var(--water-hot);
+  --item-recirc: var(--data-orange);
+}

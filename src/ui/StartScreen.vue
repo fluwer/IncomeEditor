@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { NButton, NInput, NPopconfirm } from 'naive-ui'
+import Button from 'primevue/button'
+import InputText from 'primevue/inputtext'
 import type { ProjectSummary } from '../api/repository'
 import { localRepository } from '../api/localRepository'
+import { askConfirm } from '../composables/useAsk'
+import CountBadge from './CountBadge.vue'
 
 const emit = defineEmits<{ open: [id: string]; create: [name: string]; import: [] }>()
 
+const logo = `${import.meta.env.BASE_URL}brand/logo.svg`
 const projects = ref<ProjectSummary[]>([])
 const name = ref('')
 const key = ref('')
@@ -14,8 +18,13 @@ async function refresh() {
   projects.value = await localRepository.list()
 }
 
-async function remove(id: string) {
-  await localRepository.remove(id)
+async function remove(p: ProjectSummary) {
+  const ok = await askConfirm({
+    header: 'Удалить проект?',
+    message: `Проект «${p.name}» будет удалён из этого браузера без возможности восстановления.`,
+  })
+  if (!ok) return
+  await localRepository.remove(p.id)
   await refresh()
 }
 
@@ -26,42 +35,69 @@ const fmt = (iso: string) => new Date(iso).toLocaleString('ru-RU')
 
 <template>
   <div class="start">
-    <div class="card">
-      <h1>INCOME <span>редактор</span></h1>
+    <div class="card v2-card">
+      <div class="brand">
+        <img class="brand-mark" :src="logo" alt="" />
+        <span class="brand-text">
+          <span class="brand-name">Income</span>
+          <span class="brand-sub">Редактор планировок</span>
+        </span>
+      </div>
 
-      <div class="block">
-        <div class="caption">Новый проект</div>
+      <div class="kit-field">
+        <label class="kit-label" for="new-name">Новый проект</label>
         <div class="row">
-          <n-input v-model:value="name" placeholder="Название проекта" @keyup.enter="emit('create', name)" />
-          <n-button type="primary" @click="emit('create', name)">Создать</n-button>
+          <InputText
+            id="new-name"
+            v-model="name"
+            placeholder="Название проекта"
+            fluid
+            @keydown.enter="emit('create', name)"
+          />
+          <Button label="Создать" icon="pi pi-plus" @click="emit('create', name)" />
         </div>
       </div>
 
-      <div class="block">
-        <div class="caption">Ключ проекта</div>
+      <div class="kit-field">
+        <label class="kit-label" for="project-key">Ключ проекта</label>
         <div class="row">
-          <n-input v-model:value="key" placeholder="project_id" @keyup.enter="key && emit('open', key)" />
-          <n-button :disabled="!key" @click="emit('open', key)">Открыть проект</n-button>
+          <InputText
+            id="project-key"
+            v-model="key"
+            placeholder="project_id"
+            fluid
+            @keydown.enter="key && emit('open', key)"
+          />
+          <Button label="Открыть" severity="secondary" :disabled="!key" @click="emit('open', key)" />
         </div>
       </div>
 
-      <div class="block">
-        <div class="caption">
-          Мои проекты
-          <n-button text size="small" style="float: right" @click="emit('import')">Импорт из файла…</n-button>
+      <div class="kit-field">
+        <div class="list-head">
+          <span class="list-title">Мои проекты <CountBadge v-if="projects.length" :value="projects.length" /></span>
+          <Button label="Импорт из файла" icon="pi pi-upload" severity="secondary" text size="small" @click="emit('import')" />
         </div>
         <div v-if="!projects.length" class="empty">Пока нет сохранённых проектов</div>
-        <div v-for="p in projects" :key="p.id" class="project" @click="emit('open', p.id)">
-          <div>
-            <div class="pname">{{ p.name }}</div>
-            <div class="pdate">{{ fmt(p.updatedAt) }} · {{ p.id }}</div>
+        <div v-else class="list v2-nested">
+          <div v-for="p in projects" :key="p.id" class="project" @click="emit('open', p.id)">
+            <div class="project-text">
+              <span class="project-name">{{ p.name }}</span>
+              <span class="facts">
+                <span>{{ fmt(p.updatedAt) }}</span>
+                <span>{{ p.id }}</span>
+              </span>
+            </div>
+            <Button
+              v-tooltip.left="'Удалить проект'"
+              icon="pi pi-trash"
+              severity="danger"
+              text
+              rounded
+              size="small"
+              aria-label="Удалить проект"
+              @click.stop="remove(p)"
+            />
           </div>
-          <n-popconfirm @positive-click="remove(p.id)">
-            <template #trigger>
-              <n-button size="tiny" quaternary type="error" @click.stop>Удалить</n-button>
-            </template>
-            Удалить проект «{{ p.name }}» без возможности восстановления?
-          </n-popconfirm>
         </div>
       </div>
     </div>
@@ -74,58 +110,101 @@ const fmt = (iso: string) => new Date(iso).toLocaleString('ru-RU')
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #1b1c1f;
+  padding: 16px;
+  background: var(--surface-darkest);
 }
 .card {
   width: 520px;
-  max-width: calc(100% - 32px);
+  max-width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
   padding: 24px;
-  background: #232529;
-  border: 1px solid #2f3237;
-  border-radius: 8px;
+  border-radius: var(--radius-panel);
 }
-h1 {
-  margin: 0 0 16px;
-  font-size: 26px;
-  letter-spacing: 0.08em;
-  color: #fff;
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
-h1 span {
-  color: #0f9d8a;
-  font-weight: 400;
+.brand-mark {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
 }
-.block {
-  margin-top: 16px;
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
 }
-.caption {
-  font-size: 12px;
-  color: #9ca3af;
-  margin-bottom: 6px;
+.brand-name {
+  font-size: var(--font-size-2xl);
+  font-weight: 700;
+}
+.brand-sub {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
 }
 .row {
   display: flex;
   gap: 8px;
 }
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.list-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
 .empty {
-  color: #6b7280;
-  font-size: 13px;
+  padding: 16px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-field);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
 }
 .project {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 8px 10px;
-  border-radius: 4px;
+  border-radius: var(--radius-field);
   cursor: pointer;
+  transition: background 0.15s;
 }
 .project:hover {
-  background: #2b2e33;
+  background: var(--row-hover);
 }
-.pname {
-  color: #e5e7eb;
+.project-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
-.pdate {
-  font-size: 11px;
-  color: #6b7280;
+.project-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
 }
 </style>

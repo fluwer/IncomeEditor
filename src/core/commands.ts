@@ -38,8 +38,11 @@ const fail = (message: string): never => {
  */
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 
-export const ROOM_COLORS = ['#4f9d8f', '#6a8caf', '#a78bba', '#c49a6c', '#8fae6b', '#b5727a', '#6fa3c7', '#c7b26f']
-export const OUTLINE_COLOR = '#7a7f87'
+// Цвет помещения — данные документа (экспорт, 3D), поэтому HEX, а не токен.
+// Палитра по умолчанию — тёмные значения --contour-group-1..5 из style.css CRM.
+export const ROOM_COLORS = ['#60a5fa', '#2dd4bf', '#a78bfa', '#f472b6', '#a3e635']
+/** zinc-500, как --plan-outline */
+export const OUTLINE_COLOR = '#71717a'
 export const MIN_ROOM_AREA = 0.05
 
 // ─── Комнаты ───────────────────────────────────────────────────────────────

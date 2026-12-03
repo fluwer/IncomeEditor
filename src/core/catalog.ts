@@ -20,7 +20,8 @@ export interface CatalogEntry {
   sharedRoute: boolean
   /** доступна ли «инсталляция» */
   installation: boolean
-  color: string
+  /** цвет на плане — имя CSS-переменной из style.css (токены редактора) */
+  colorToken: string
   /** файл модели в public/models */
   model?: string
   modelInstallation?: string
@@ -30,7 +31,7 @@ export interface CatalogEntry {
 
 const ALL: WaterKind[] = ['cold', 'hot', 'recirc']
 const COLD: WaterKind[] = ['cold']
-const CONSUMER_COLOR = '#9aa4ae'
+const CONSUMER_COLOR = '--item-consumer'
 
 function consumer(
   key: string,
@@ -60,7 +61,7 @@ function consumer(
     defaultDiameters,
     sharedRoute: kinds.includes('hot'),
     installation: false,
-    color: CONSUMER_COLOR,
+    colorToken: CONSUMER_COLOR,
     model,
     ...extra,
   }
@@ -100,7 +101,7 @@ export const CATALOG: CatalogEntry[] = [
     defaultDiameters: { cold: 20, hot: 20, recirc: RECIRC_DIAMETER },
     sharedRoute: false,
     installation: false,
-    color: '#c7a24a',
+    colorToken: '--item-collector',
     model: 'Collector.obj',
   },
   {
@@ -116,7 +117,7 @@ export const CATALOG: CatalogEntry[] = [
     defaultDiameters: {},
     sharedRoute: false,
     installation: false,
-    color: '#3b82f6',
+    colorToken: '--item-inlet',
     supplies: 'cold',
   },
   {
@@ -132,7 +133,7 @@ export const CATALOG: CatalogEntry[] = [
     defaultDiameters: {},
     sharedRoute: false,
     installation: false,
-    color: '#ef4444',
+    colorToken: '--item-hot',
     supplies: 'hot',
   },
   {
@@ -148,7 +149,7 @@ export const CATALOG: CatalogEntry[] = [
     defaultDiameters: {},
     sharedRoute: false,
     installation: false,
-    color: '#f59e0b',
+    colorToken: '--item-recirc',
     supplies: 'recirc',
   },
 ]
@@ -188,10 +189,11 @@ export const WATER_KIND_LABEL: Record<WaterKind, string> = {
   recirc: 'Рециркуляция',
 }
 
+/** цвет трубы по типу воды — имя CSS-переменной из style.css */
 export const WATER_KIND_COLOR: Record<WaterKind, string> = {
-  cold: '#3b82f6',
-  hot: '#ef4444',
-  recirc: '#eab308',
+  cold: '--water-cold',
+  hot: '--water-hot',
+  recirc: '--water-recirc',
 }
 
 /** какая точка подключения питает коллектор по данному типу воды */

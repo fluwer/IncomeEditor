@@ -12,11 +12,15 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@primeuix/themes": "^2.0.3",
+    "@tailwindcss/vite": "^4.3.5",
     "earcut": "^3.2.4",
     "idb-keyval": "^6.3.0",
-    "naive-ui": "^2.45.3",
     "pinia": "^4.1.0",
     "polygon-clipping": "^0.15.7",
+    "primeicons": "^7.0.0",
+    "primevue": "^4.5.5",
+    "tailwindcss": "^4.3.5",
     "three": "^0.187.0",
     "vue": "^3.5.46",
     "zod": "^4.6.7"

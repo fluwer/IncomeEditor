@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { NButton, NTooltip } from 'naive-ui'
+import Button from 'primevue/button'
+import Tab from 'primevue/tab'
+import TabList from 'primevue/tablist'
+import Tabs from 'primevue/tabs'
 import { CATALOG } from '../core/catalog'
-import { DEFAULT_DOOR_WIDTH, useEditorStore, type Placing } from '../stores/editor'
+import { DEFAULT_DOOR_WIDTH, useEditorStore, type Placing, type Tab as EditorTab } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { notify } from './notify'
 import { importPlan } from './planImport'
+import { tokenVar } from './tokens'
 
 const editor = useEditorStore()
 const project = useProjectStore()
@@ -26,86 +30,117 @@ async function loadPlan() {
   if (await importPlan(editor.floor)) emit('planLoaded')
 }
 
-const stubs = ['Окна', 'Радиатор', 'Конвектор']
+const stubs = [
+  { label: 'Окна', icon: 'pi pi-stop' },
+  { label: 'Радиатор', icon: 'pi pi-bars' },
+  { label: 'Конвектор', icon: 'pi pi-minus' },
+]
 </script>
 
 <template>
   <aside class="palette">
-    <template v-if="editor.tab === 'markup'">
-      <div class="group-title">План</div>
-      <n-button size="small" block @click="loadPlan">Загрузить план</n-button>
+    <Tabs :value="editor.tab" @update:value="(v) => (editor.tab = v as EditorTab)">
+      <TabList>
+        <Tab value="markup">Разметка</Tab>
+        <Tab value="water">Водоснабжение</Tab>
+      </TabList>
+    </Tabs>
 
-      <div class="group-title">Контуры</div>
-      <n-tooltip placement="right">
-        <template #trigger>
-          <n-button
-            size="small"
-            block
-            :type="editor.mode === 'drawPolygon' ? 'primary' : 'default'"
-            @click="editor.startDrawing('drawPolygon')"
+    <div class="palette-body">
+      <template v-if="editor.tab === 'markup'">
+        <div class="section-label">План</div>
+        <Button label="Загрузить план" icon="pi pi-image" severity="secondary" size="small" fluid @click="loadPlan" />
+
+        <div class="section-label">Контуры</div>
+        <Button
+          v-tooltip.right="
+            hasOutline ? 'Нарисовать помещение по точкам' : 'Первый контур этажа станет холстом: внешний контур со стенами'
+          "
+          label="По точкам"
+          icon="pi pi-pencil"
+          :severity="editor.mode === 'drawPolygon' ? undefined : 'secondary'"
+          size="small"
+          fluid
+          @click="editor.startDrawing('drawPolygon')"
+        />
+        <Button
+          label="Прямоугольником"
+          icon="pi pi-stop"
+          :severity="editor.mode === 'drawRect' ? undefined : 'secondary'"
+          size="small"
+          fluid
+          @click="editor.startDrawing('drawRect')"
+        />
+
+        <div class="section-label">Элементы</div>
+        <div class="tiles">
+          <div class="tile" @pointerdown="startPlacing($event, { kind: 'door', width: DEFAULT_DOOR_WIDTH })">
+            <span class="tile-mark tile-mark--door" />
+            <span>Дверь</span>
+          </div>
+          <div v-for="s in stubs" :key="s.label" v-tooltip.bottom="'В разработке'" class="tile tile--disabled">
+            <span :class="s.icon" class="tile-icon" />
+            <span>{{ s.label }}</span>
+          </div>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="section-label">Перетащите прибор в помещение</div>
+        <div class="tiles">
+          <div
+            v-for="e in CATALOG"
+            :key="e.key"
+            v-tooltip.bottom="`${e.name}, ${e.width}×${e.depth} м`"
+            class="tile"
+            @pointerdown="startPlacing($event, { kind: 'item', type: e.key })"
           >
-            ✎ По точкам
-          </n-button>
-        </template>
-        {{ hasOutline ? 'Нарисовать помещение по точкам' : 'Первый контур этажа станет холстом (внешний контур со стенами)' }}
-      </n-tooltip>
-      <n-button
-        size="small"
-        block
-        :type="editor.mode === 'drawRect' ? 'primary' : 'default'"
-        @click="editor.startDrawing('drawRect')"
-      >
-        ▭ Прямоугольником
-      </n-button>
-
-      <div class="group-title">Элементы</div>
-      <div class="tiles">
-        <div class="tile" @pointerdown="startPlacing($event, { kind: 'door', width: DEFAULT_DOOR_WIDTH })">
-          <div class="swatch door" />
-          <span>Дверь</span>
+            <span class="tile-mark" :style="{ background: tokenVar(e.colorToken) }" />
+            <span>{{ e.short }}</span>
+          </div>
         </div>
-        <div v-for="s in stubs" :key="s" class="tile disabled" title="В разработке">
-          <div class="swatch" />
-          <span>{{ s }}</span>
-        </div>
-      </div>
-    </template>
-
-    <template v-else>
-      <div class="group-title">Приборы — перетащите в помещение</div>
-      <div class="tiles">
-        <div
-          v-for="e in CATALOG"
-          :key="e.key"
-          class="tile"
-          :title="`${e.name}, ${e.width}×${e.depth} м`"
-          @pointerdown="startPlacing($event, { kind: 'item', type: e.key })"
-        >
-          <div class="swatch" :style="{ background: e.color }" />
-          <span>{{ e.short }}</span>
-        </div>
-      </div>
-    </template>
+      </template>
+    </div>
   </aside>
 </template>
 
 <style scoped>
 .palette {
-  width: 190px;
-  padding: 8px;
-  background: #1f2125;
-  border-right: 1px solid #2f3237;
+  width: 216px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  min-height: 0;
+  background: var(--surface-dark);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-inset-glow);
+  overflow: hidden;
+}
+.palette :deep(.p-tablist-tab-list) {
+  border-color: var(--border-subtle);
+}
+.palette :deep(.p-tab) {
+  flex: 1;
+  padding: 10px 8px;
+  font-size: var(--font-size-sm);
+}
+.palette-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
   overflow-y: auto;
 }
-.group-title {
-  margin-top: 6px;
-  font-size: 11px;
-  color: #9ca3af;
+.section-label {
+  margin-top: 4px;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.4px;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--text-secondary);
 }
 .tiles {
   display: grid;
@@ -116,35 +151,45 @@ const stubs = ['Окна', 'Радиатор', 'Конвектор']
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 6px 4px;
-  background: #2a2c31;
-  border: 1px solid #34373d;
-  border-radius: 4px;
-  font-size: 11px;
-  color: #e5e7eb;
+  gap: 6px;
+  padding: 10px 4px 8px;
+  background: var(--surface-darkest);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-field);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
   text-align: center;
   cursor: grab;
   user-select: none;
   touch-action: none;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
 .tile:hover {
-  border-color: #0f9d8a;
+  border-color: var(--accent);
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
-.tile.disabled {
-  opacity: 0.4;
+.tile--disabled,
+.tile--disabled:hover {
+  opacity: 0.45;
   cursor: not-allowed;
+  border-color: var(--border-subtle);
+  background: var(--surface-darkest);
+  color: var(--text-secondary);
 }
-.swatch {
+.tile-mark {
   width: 28px;
   height: 18px;
-  border-radius: 3px;
-  background: #4b5563;
+  border-radius: 4px;
 }
-.swatch.door {
-  background: #d6c7a1;
-  width: 28px;
+.tile-mark--door {
   height: 6px;
   margin: 6px 0;
+  background: var(--plan-door);
+}
+.tile-icon {
+  height: 18px;
+  font-size: var(--font-size-lg);
+  color: var(--text-muted);
 }
 </style>

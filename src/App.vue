@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onMounted, ref, watch } from 'vue'
-import { darkTheme, dateRuRU, NConfigProvider, ruRU, type GlobalThemeOverrides } from 'naive-ui'
+import Toast from 'primevue/toast'
+import { useToast } from 'primevue/usetoast'
 import { clearDraft, stashDraft, takeDraft } from './api/draftBuffer'
 import { localRepository } from './api/localRepository'
 import { newId } from './core/ids'
@@ -9,8 +10,9 @@ import { parseProjectFile, type ProjectFile } from './core/schema'
 import PlanCanvas from './editor2d/PlanCanvas.vue'
 import { useEditorStore } from './stores/editor'
 import { useProjectStore } from './stores/project'
+import AppConfirmDialog from './ui/AppConfirmDialog.vue'
 import FloorPanel from './ui/FloorPanel.vue'
-import { notify } from './ui/notify'
+import { bindToast, notify } from './ui/notify'
 import Overlays from './ui/Overlays.vue'
 import Palette from './ui/Palette.vue'
 import { pickFile } from './ui/planImport'
@@ -27,15 +29,7 @@ const editor = useEditorStore()
 const opened = ref(false)
 const canvas = ref<InstanceType<typeof PlanCanvas> | null>(null)
 
-const theme: GlobalThemeOverrides = {
-  common: {
-    primaryColor: '#0f9d8a',
-    primaryColorHover: '#14b8a0',
-    primaryColorPressed: '#0c7f70',
-    primaryColorSuppl: '#0f9d8a',
-    fontSize: '13px',
-  },
-}
+bindToast(useToast())
 
 // ─── Проекты ───────────────────────────────────────────────────────────────
 
@@ -153,17 +147,11 @@ onMounted(() => {
 </script>
 
 <template>
-  <n-config-provider
-    :theme="darkTheme"
-    :theme-overrides="theme"
-    :locale="ruRU"
-    :date-locale="dateRuRU"
-    class="app"
-  >
+  <div class="app">
     <StartScreen v-if="!opened" @open="openProject" @create="createProject" @import="importProject" />
     <template v-else>
       <TopBar @menu="onMenu" />
-      <div class="main">
+      <div class="editor-body">
         <Palette @plan-loaded="canvas?.fitFloor()" />
         <div class="stage">
           <PlanCanvas v-if="editor.view === '2d'" ref="canvas" />
@@ -177,18 +165,18 @@ onMounted(() => {
       </div>
     </template>
     <Overlays />
-  </n-config-provider>
+    <AppConfirmDialog />
+    <Toast position="top-right" />
+  </div>
 </template>
 
 <style>
+/* Раскладка редактора — по образцу EstimateEditorView из CRM:
+   колонка на --surface-darkest, панели-карточки с рамкой. */
 html,
 body,
 #app {
-  margin: 0;
   height: 100%;
-  background: #1b1c1f;
-  color: #e5e7eb;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   overflow: hidden;
 }
 .app {
@@ -196,75 +184,87 @@ body,
   display: flex;
   flex-direction: column;
 }
-.main {
+.editor-body {
   flex: 1;
   display: flex;
+  gap: 8px;
   min-height: 0;
+  padding: 8px 10px;
 }
 .stage {
   position: relative;
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
 }
 .props {
-  width: 280px;
-  padding: 8px;
-  background: #1f2125;
-  border-left: 1px solid #2f3237;
-  overflow-y: auto;
+  width: 300px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overflow-y: auto;
 }
+
+/* Панель свойств: карточка CRM, заголовок секции — как подписи секций в редакторе сметы */
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  background: #232529;
-  border: 1px solid #2f3237;
-  border-radius: 6px;
-  font-size: 12px;
+  gap: 10px;
+  padding: 12px;
+  background: var(--surface-dark);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-inset-glow);
 }
 .panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-size-xs);
   font-weight: 600;
-  font-size: 12px;
-  color: #fff;
-  padding-bottom: 4px;
-  border-bottom: 1px solid #2f3237;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--text-secondary);
 }
 .field {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  font-size: var(--font-size-sm);
 }
-.field > span:first-child {
-  color: #9ca3af;
+.field > span:first-child,
+.field > label:first-child {
+  color: var(--text-muted);
   flex-shrink: 0;
 }
-.field.col {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 3px;
-}
-.field .n-input-number {
-  width: 110px;
+.field .p-inputnumber {
+  width: 120px;
 }
 .buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 2px;
 }
 .hint-text {
-  font-size: 11px;
-  color: #6b7280;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
 }
 .ok {
-  color: #34d399;
+  color: var(--status-success);
 }
 .warn {
-  color: #fbbf24;
+  color: var(--status-warn);
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
 }
 </style>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { NInputNumber } from 'naive-ui'
+import InputNumber from 'primevue/inputnumber'
 import { floorArea } from '../core/queries'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
@@ -23,17 +23,21 @@ function setHeight(v: number | null) {
 
 <template>
   <section class="panel">
-    <div class="panel-title">Общие сведения этажа {{ editor.floor }}</div>
+    <div class="panel-title">Этаж {{ editor.floor }}</div>
     <div class="field">
-      <span>Высота потолков, м</span>
-      <n-input-number
-        size="tiny"
-        :value="floor.ceilingHeight"
+      <label for="ceiling-height">Высота потолков, м</label>
+      <InputNumber
+        input-id="ceiling-height"
+        :model-value="floor.ceilingHeight"
         :min="1"
         :max="10"
         :step="0.05"
-        :precision="2"
-        @update:value="setHeight"
+        :min-fraction-digits="2"
+        :max-fraction-digits="2"
+        locale="ru-RU"
+        show-buttons
+        size="small"
+        @update:model-value="setHeight"
       />
     </div>
     <div class="field">

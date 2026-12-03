@@ -283,10 +283,11 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     if (hit?.kind === 'room') {
       const room = findRoom(doc(), hit.id)!
       editor.select({ kind: 'room', id: room.id })
-      options.push({ label: 'Редактировать', action: () => editor.startEditRoom(room.id) })
+      options.push({ label: 'Редактировать', icon: 'pi pi-pencil', action: () => editor.startEditRoom(room.id) })
       if (room.kind === 'outline') {
         options.push({
           label: 'Скопировать холст',
+          icon: 'pi pi-copy',
           action: () => {
             editor.clipboardOutline = JSON.parse(JSON.stringify(room))
             notify.success('Холст скопирован. Вставьте его на другом этаже через ПКМ.')
@@ -295,30 +296,32 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       }
       options.push({
         label: room.kind === 'outline' ? 'Удалить холст' : 'Удалить помещение',
+        icon: 'pi pi-trash',
         danger: true,
         action: deleteSelection,
       })
     } else if (hit?.kind === 'item') {
       editor.select({ kind: 'item', id: hit.id })
       options.push(
-        { label: 'Повернуть на 45°', action: () => project.run((d) => cmd.rotateItem(d, hit.id, 45)) },
-        { label: 'Повернуть на 90°', action: () => project.run((d) => cmd.rotateItem(d, hit.id, 90)) },
-        { label: 'Удалить объект', danger: true, action: deleteSelection },
+        { label: 'Повернуть на 45°', icon: 'pi pi-refresh', action: () => project.run((d) => cmd.rotateItem(d, hit.id, 45)) },
+        { label: 'Повернуть на 90°', icon: 'pi pi-replay', action: () => project.run((d) => cmd.rotateItem(d, hit.id, 90)) },
+        { label: 'Удалить объект', icon: 'pi pi-trash', danger: true, action: deleteSelection },
       )
     } else if (hit?.kind === 'door') {
       editor.select({ kind: 'door', id: hit.id })
-      options.push({ label: 'Удалить проём', danger: true, action: deleteSelection })
+      options.push({ label: 'Удалить проём', icon: 'pi pi-trash', danger: true, action: deleteSelection })
     } else if (hit?.kind === 'pipePoint') {
       project.run((d) => cmd.removePipePoint(d, hit.id, hit.index))
       return
     } else if (hit?.kind === 'plan') {
       editor.select({ kind: 'plan', floor: hit.floor })
-      options.push({ label: 'Удалить план', danger: true, action: () => deletePlan(hit.floor) })
+      options.push({ label: 'Удалить план', icon: 'pi pi-trash', danger: true, action: () => deletePlan(hit.floor) })
     } else {
       const clip = editor.clipboardOutline
       if (clip && !outlineOf(doc(), floor)) {
         options.push({
           label: 'Вставить холст',
+          icon: 'pi pi-clipboard',
           action: () => {
             const room = project.run((d) => cmd.pasteOutline(d, floor, clip))
             if (room) editor.select({ kind: 'room', id: room.id })
@@ -327,7 +330,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       }
       if (!options.length) return
     }
-    openMenu(e.clientX, e.clientY, options)
+    openMenu(e, options)
   }
 
   // ─── Указатель ─────────────────────────────────────────────────────────

@@ -51,8 +51,8 @@ watch(
   position: absolute;
   left: 10px;
   top: 10px;
-  font-size: 12px;
-  color: #9ca3af;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
   pointer-events: none;
 }
 </style>

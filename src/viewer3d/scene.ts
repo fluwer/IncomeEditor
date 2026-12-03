@@ -9,6 +9,7 @@ import { wallPolygons } from '../core/geometry/walls'
 import type { Item, ProjectDoc, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor } from '../core/pipes/routing'
 import { floorElevation, roomsOnFloor } from '../core/queries'
+import { readToken } from '../ui/tokens'
 import { fitScale, loadModel } from './models'
 
 export interface BuildOptions {
@@ -16,8 +17,8 @@ export interface BuildOptions {
   onlyCurrentFloor: boolean
 }
 
-const WALL_COLOR = 0xe7e2d8
-const SLAB_COLOR = 0x8a8d92
+/** цвет из токена style.css (материалам three.js var() недоступен) */
+const tokenColor = (name: string) => new THREE.Color(readToken(name))
 const PIPE_RADIUS = 0.02
 const SLAB = 0.02
 
@@ -38,7 +39,7 @@ export class Scene3D {
     this.renderer.shadowMap.enabled = true
     host.appendChild(this.renderer.domElement)
 
-    this.scene.background = new THREE.Color(0x2b2d31)
+    this.scene.background = tokenColor('--scene-bg')
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.05, 500)
     this.camera.position.set(8, 10, 12)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
@@ -54,7 +55,7 @@ export class Scene3D {
     sun.shadow.mapSize.set(2048, 2048)
     Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20 })
     this.scene.add(sun)
-    const grid = new THREE.GridHelper(100, 100, 0x4a4f57, 0x383b40)
+    const grid = new THREE.GridHelper(100, 100, tokenColor('--scene-grid-major'), tokenColor('--scene-grid-minor'))
     grid.position.y = -0.001
     this.scene.add(grid)
     this.scene.add(this.content)
@@ -111,7 +112,7 @@ export class Scene3D {
       const mesh = new THREE.Mesh(
         geo,
         new THREE.MeshStandardMaterial({
-          color: isOutline ? SLAB_COLOR : room.color,
+          color: isOutline ? tokenColor('--scene-slab') : room.color,
           side: THREE.DoubleSide,
           roughness: 0.9,
         }),
@@ -123,7 +124,7 @@ export class Scene3D {
     // пока на этаже нет помещений, холст — только контур: без комнат стены были бы сплошным блоком
     if (!rooms.some((r) => r.kind === 'room')) return
     // стены: холст минус комнаты и проёмы, выдавленные на высоту этажа
-    const wallMat = new THREE.MeshStandardMaterial({ color: WALL_COLOR, roughness: 0.85 })
+    const wallMat = new THREE.MeshStandardMaterial({ color: tokenColor('--scene-wall'), roughness: 0.85 })
     for (const poly of wallPolygons(doc, floor)) {
       const s = shape(poly[0])
       for (const hole of poly.slice(1)) s.holes.push(new THREE.Path(hole.map(toShapePoint)))
@@ -135,7 +136,7 @@ export class Scene3D {
       group.add(mesh)
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(geo, 30),
-        new THREE.LineBasicMaterial({ color: 0x6b6f76 }),
+        new THREE.LineBasicMaterial({ color: tokenColor('--scene-edge') }),
       )
       group.add(edges)
     }
@@ -164,7 +165,7 @@ export class Scene3D {
       const h = Math.max(0.1, e.heightCm / 100 || 0.3)
       const box = new THREE.Mesh(
         new THREE.BoxGeometry(e.width, h, e.depth),
-        new THREE.MeshStandardMaterial({ color: e.color }),
+        new THREE.MeshStandardMaterial({ color: tokenColor(e.colorToken) }),
       )
       box.position.y = h / 2
       holder.add(box)
@@ -188,7 +189,7 @@ export class Scene3D {
       pts.push(at(path[0], fromY), at(path[0], runY))
       for (const p of path.slice(1, -1)) pts.push(at(p, runY))
       pts.push(at(path[path.length - 1], runY), at(path[path.length - 1], toY))
-      const mat = new THREE.MeshStandardMaterial({ color: WATER_KIND_COLOR[pipe.kind], roughness: 0.4 })
+      const mat = new THREE.MeshStandardMaterial({ color: tokenColor(WATER_KIND_COLOR[pipe.kind]), roughness: 0.4 })
       for (let i = 1; i < pts.length; i++) {
         const a = pts[i - 1]
         const b = pts[i]

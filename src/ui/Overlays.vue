@@ -1,18 +1,33 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { NButton, NDropdown, NInput, NModal } from 'naive-ui'
-import { closeMenu, closePrompt, menuState, promptState } from './services'
+import { computed, ref, watch } from 'vue'
+import Button from 'primevue/button'
+import ContextMenu from 'primevue/contextmenu'
+import Dialog from 'primevue/dialog'
+import InputText from 'primevue/inputtext'
+import { closePrompt, menuState, promptState } from './services'
 
-const options = () =>
-  menuState.options.map((o, i) => ({ label: o.label, key: i, props: o.danger ? { style: 'color:#f87171' } : undefined }))
+// ─── Контекстное меню холста ─────────────────────────────────────────────
 
-function onSelect(key: number) {
-  const o = menuState.options[key]
-  closeMenu()
-  o?.action()
-}
+const menu = ref<InstanceType<typeof ContextMenu> | null>(null)
+const items = computed(() =>
+  menuState.options.map((o) => ({
+    label: o.label,
+    icon: o.icon,
+    class: o.danger ? 'menu-danger' : undefined,
+    command: () => o.action(),
+  })),
+)
+watch(
+  () => menuState.seq,
+  () => menuState.event && menu.value?.show(menuState.event),
+)
+watch(
+  () => menuState.hide,
+  () => menu.value?.hide(),
+)
 
-const input = ref<InstanceType<typeof NInput> | null>(null)
+// ─── Ввод числа (масштаб) ────────────────────────────────────────────────
+
 const text = ref('')
 const error = ref('')
 
@@ -38,57 +53,48 @@ function apply() {
 </script>
 
 <template>
-  <n-dropdown
-    trigger="manual"
-    placement="bottom-start"
-    :show="menuState.show"
-    :x="menuState.x"
-    :y="menuState.y"
-    :options="options()"
-    @select="onSelect"
-    @clickoutside="closeMenu"
-  />
+  <ContextMenu ref="menu" :model="items" />
 
-  <n-modal
-    :show="promptState.open"
-    preset="card"
-    :title="promptState.title"
-    style="width: 380px"
-    :mask-closable="false"
-    @close="closePrompt(null)"
-    @after-enter="input?.focus()"
+  <Dialog
+    :visible="promptState.open"
+    modal
+    :header="promptState.title"
+    :draggable="false"
+    :closable="true"
+    :style="{ width: 'min(460px, 100vw - 32px)' }"
+    @update:visible="(v: boolean) => !v && closePrompt(null)"
   >
-    <div class="prompt">
-      <div>{{ promptState.label }}</div>
-      <n-input
-        ref="input"
-        v-model:value="text"
+    <div class="kit-field">
+      <label class="kit-label" for="prompt-value">{{ promptState.label }}</label>
+      <InputText
+        id="prompt-value"
+        v-model="text"
+        autofocus
         placeholder="например, 3.45"
-        :status="error ? 'error' : undefined"
+        :invalid="!!error"
+        fluid
         @keydown.enter.prevent="apply"
       />
-      <div v-if="error" class="error">{{ error }}</div>
-      <div class="buttons">
-        <n-button @click="closePrompt(null)">Пропустить</n-button>
-        <n-button type="primary" @click="apply">Применить</n-button>
-      </div>
+      <small v-if="error" class="prompt-error">{{ error }}</small>
     </div>
-  </n-modal>
+    <template #footer>
+      <Button label="Пропустить" severity="secondary" text @click="closePrompt(null)" />
+      <Button label="Применить" icon="pi pi-check" @click="apply" />
+    </template>
+  </Dialog>
 </template>
 
 <style scoped>
-.prompt {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.prompt-error {
+  color: var(--status-danger);
+  font-size: var(--font-size-xs);
 }
-.error {
-  color: #f87171;
-  font-size: 12px;
-}
-.buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+</style>
+
+<style>
+/* опасные пункты контекстного меню */
+.p-contextmenu .menu-danger .p-contextmenu-item-label,
+.p-contextmenu .menu-danger .p-contextmenu-item-icon {
+  color: var(--status-danger);
 }
 </style>
