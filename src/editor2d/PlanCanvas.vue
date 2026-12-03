@@ -3,14 +3,16 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import { catalogEntry, WATER_KIND_COLOR } from '../core/catalog'
 import { doorGeometry } from '../core/geometry/doors'
+import { wallPolygons } from '../core/geometry/walls'
 import { centroid, outwardNormal } from '../core/geometry/polygon'
-import { add, dist, lerp, mul } from '../core/geometry/vec'
+import { add, dist, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
 import type { Room, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor, riserPoint } from '../core/pipes/routing'
 import { roomArea } from '../core/queries'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { useCanvasController } from './controller'
+import { applyDoorDraft, cancelDoorDraft } from './doorDraft'
 import { pipeDrawOffset } from './pipeOffset'
 import { tokenVar } from '../ui/tokens'
 
@@ -60,7 +62,10 @@ const floorRooms = computed(() =>
 const ghostRooms = computed(() => doc.value.rooms.filter((r) => r.floor === editor.floor - 1))
 const floorItems = computed(() => doc.value.items.filter((i) => i.floor === editor.floor))
 const ghostItems = computed(() => doc.value.items.filter((i) => i.floor === editor.floor - 1))
-const plan = computed(() => doc.value.floors[editor.floor]?.plan ?? null)
+const plan = computed(() => {
+  const p = doc.value.floors[editor.floor]?.plan ?? null
+  return p && p.visible && editor.layers.plans ? p : null
+})
 const planHref = computed(() => (plan.value ? project.assets[plan.value.assetId] : undefined))
 
 const doors = computed(() =>
@@ -75,9 +80,27 @@ function isRoomSelected(room: Room): boolean {
   return (sel?.kind === 'room' && sel.id === room.id) || editor.multi.includes(room.id)
 }
 
+const hasRooms = computed(() => floorRooms.value.some((r) => r.kind === 'room'))
+
+/** холст под стенами — прозрачная область попадания; пустой холст — светлая заливка */
 function roomFill(room: Room): number {
-  return room.kind === 'outline' ? 0.12 : 0.3
+  if (room.kind === 'room') return 0.3
+  return hasRooms.value ? 0 : 0.15
 }
+
+/** Стены = холст минус помещения и проёмы (как в 3D). Пока помещений нет, стены не рисуем. */
+const wallPath = computed(() => {
+  if (!hasRooms.value) return ''
+  return wallPolygons(doc.value, editor.floor)
+    .flatMap((poly) => poly.map((ring) => 'M' + ring.map((p) => `${p.x},${p.y}`).join('L') + 'Z'))
+    .join(' ')
+})
+
+const emptyOutline = computed(() => {
+  if (hasRooms.value) return null
+  const o = floorRooms.value.find((r) => r.kind === 'outline')
+  return o ? centroid(o.vertices) : null
+})
 
 const roomLabels = computed(() =>
   floorRooms.value
@@ -108,6 +131,72 @@ const edgeLabels = computed(() => {
   }
   return out
 })
+
+// ─── Проём: черновик и выделенный ────────────────────────────────────────
+interface DoorEdit {
+  /** null — черновик */
+  id: string | null
+  quad: Vec2[]
+  ends: { end: -1 | 1; p: Vec2 }[]
+  label: Vec2
+  width: number
+  valid: boolean
+  reason?: string
+  exterior: boolean
+}
+
+const doorEdit = computed<DoorEdit | null>(() => {
+  const draft = editor.doorDraft
+  if (draft && draft.floor === editor.floor) {
+    const pl = draft.placement
+    const g = pl.valid && pl.b ? doorGeometry(doc.value, { a: pl.a, b: pl.b, width: pl.width }, 0) : null
+    const centerB = g?.centerB ?? pl.center
+    // без парного ребра превью — отрезок на стене; рисуем его тонким прямоугольником
+    const quad = g ? g.quad : thinQuad(pl.quad[0], pl.quad[1])
+    return frame(null, pl.center, centerB, pl.along, pl.width, quad, pl.valid, pl.reason, pl.exterior)
+  }
+  const sel = editor.selection
+  if (sel?.kind !== 'door') return null
+  const door = doc.value.doors.find((d) => d.id === sel.id)
+  const g = door ? doorGeometry(doc.value, door, 0) : null
+  if (!door || !g) return null
+  const exterior = doc.value.rooms.find((r) => r.id === door.b.roomId)?.kind === 'outline'
+  return frame(door.id, g.centerA, g.centerB, g.along, door.width, g.quad, true, undefined, exterior)
+})
+
+function thinQuad(a: Vec2, b: Vec2): Vec2[] {
+  const n = mul(norm(perp(sub(b, a))), 4 * k.value)
+  return [add(a, n), add(b, n), sub(b, n), sub(a, n)]
+}
+
+function frame(
+  id: string | null,
+  centerA: Vec2,
+  centerB: Vec2,
+  along: Vec2,
+  width: number,
+  quad: Vec2[],
+  valid: boolean,
+  reason: string | undefined,
+  exterior: boolean,
+): DoorEdit {
+  const mid = lerp(centerA, centerB, 0.5)
+  const half = mul(along, width / 2)
+  const across = norm(perp(along))
+  return {
+    id,
+    quad,
+    ends: [
+      { end: -1, p: sub(mid, half) },
+      { end: 1, p: add(mid, half) },
+    ],
+    label: add(mid, mul(across, 16 * k.value)),
+    width,
+    valid,
+    reason,
+    exterior,
+  }
+}
 
 const editRoom = computed(() => floorRooms.value.find((r) => r.id === editor.editRoomId) ?? null)
 const editMidpoints = computed(() => {
@@ -190,6 +279,11 @@ const hint = computed(() => {
   if (editor.mode === 'editRoom')
     return 'Тяните вершины и середины стен. Клик по стене — новая точка, ПКМ по точке — удалить'
   if (editor.pipeEditItemId) return 'Клик по трубе — новая точка трассы, тяните точки, ПКМ по точке — удалить'
+  if (editor.doorDraft)
+    return editor.doorDraft.placement.valid
+      ? 'Тяните проём вдоль стены или на другую стену, за края — ширина. Enter — применить, Esc — отмена'
+      : `${editor.doorDraft.placement.reason ?? 'Здесь нельзя поставить проём'}. Перетащите проём на другую стену`
+  if (doorEdit.value) return 'Тяните проём вдоль стены или на другую стену, за края — ширина'
   return ''
 })
 
@@ -222,6 +316,17 @@ const cursorClass = computed(() => {
         <pattern id="grid-major" :width="gridMajor" :height="gridMajor" patternUnits="userSpaceOnUse">
           <rect :width="gridMajor" :height="gridMajor" fill="url(#grid-minor)" />
           <path :d="`M ${gridMajor} 0 L 0 0 0 ${gridMajor}`" class="grid-major" />
+        </pattern>
+        <!-- штриховка стен: шаг постоянный на экране -->
+        <pattern
+          id="wall-hatch"
+          :width="7 * k"
+          :height="7 * k"
+          patternUnits="userSpaceOnUse"
+          patternTransform="rotate(45)"
+        >
+          <rect :width="7 * k" :height="7 * k" class="hatch-bg" />
+          <line x1="0" y1="0" x2="0" :y2="7 * k" class="hatch-line" :stroke-width="1.5 * k" />
         </pattern>
       </defs>
       <rect :x="view.x" :y="view.y" :width="view.w" :height="view.h" fill="url(#grid-major)" />
@@ -273,12 +378,25 @@ const cursorClass = computed(() => {
         :points="pts(r.vertices)"
         :fill="r.color"
         :fill-opacity="roomFill(r)"
-        :style="{ stroke: isRoomSelected(r) ? 'var(--accent)' : r.color }"
+        :style="{ stroke: isRoomSelected(r) ? 'var(--accent)' : r.kind === 'outline' ? 'var(--plan-wall-stroke)' : r.color }"
         class="room"
         :class="{ 'is-outline': r.kind === 'outline', selected: isRoomSelected(r) }"
         data-hit="room"
         :data-id="r.id"
       />
+
+      <!-- стены: холст минус помещения и проёмы; клики проходят к холсту под ними -->
+      <path v-if="wallPath" :d="wallPath" class="walls" fill-rule="evenodd" />
+      <text
+        v-if="emptyOutline && editor.layers.roomNames"
+        :x="emptyOutline.x"
+        :y="emptyOutline.y"
+        :font-size="12 * k"
+        text-anchor="middle"
+        class="label empty-hint"
+      >
+        Нарисуйте помещения внутри холста
+      </text>
 
       <!-- проёмы -->
       <polygon
@@ -287,9 +405,44 @@ const cursorClass = computed(() => {
         :points="pts(g!.quad)"
         class="door"
         :class="{ selected: editor.selection?.kind === 'door' && editor.selection.id === door.id }"
+        :style="{ cursor: editor.selection?.kind === 'door' && editor.selection.id === door.id ? 'move' : undefined }"
         data-hit="door"
         :data-id="door.id"
       />
+
+      <!-- черновик проёма и ручки выделенного проёма -->
+      <g v-if="doorEdit" class="door-edit" :class="{ invalid: !doorEdit.valid }">
+        <polygon
+          v-if="doorEdit.id === null"
+          :points="pts(doorEdit.quad)"
+          class="door-draft"
+          data-hit="doorBody"
+          data-id=""
+        />
+        <rect
+          v-for="e in doorEdit.ends"
+          :key="e.end"
+          :x="e.p.x - 5 * k"
+          :y="e.p.y - 5 * k"
+          :width="10 * k"
+          :height="10 * k"
+          :rx="2 * k"
+          class="door-end"
+          data-hit="doorEnd"
+          :data-id="doorEdit.id ?? ''"
+          :data-end="e.end"
+        />
+        <text
+          :x="doorEdit.label.x"
+          :y="doorEdit.label.y"
+          :font-size="11 * k"
+          text-anchor="middle"
+          dominant-baseline="central"
+          class="label door-label"
+        >
+          {{ Math.round(doorEdit.width * 100) }} см{{ doorEdit.exterior ? ', входной' : '' }}
+        </text>
+      </g>
 
       <!-- трубы -->
       <g v-for="p in pipes" :key="p.pipe.id" :opacity="p.faded ? 0.25 : 1">
@@ -342,7 +495,7 @@ const cursorClass = computed(() => {
           class="item-back"
         />
         <text
-          v-if="editor.layers.labels && itemView(it.type).w * editor.camera.zoom > 30"
+          v-if="editor.layers.roomNames && itemView(it.type).w * editor.camera.zoom > 30"
           class="label"
           :font-size="10 * k"
           text-anchor="middle"
@@ -352,8 +505,8 @@ const cursorClass = computed(() => {
         </text>
       </g>
 
-      <!-- подписи -->
-      <g v-if="editor.layers.labels" class="labels">
+      <!-- подписи: названия и площади помещений -->
+      <g v-if="editor.layers.roomNames" class="labels">
         <text
           v-for="l in roomLabels"
           :key="l.id"
@@ -366,6 +519,9 @@ const cursorClass = computed(() => {
           <tspan :x="l.c.x" :dy="-0.2 * 13 * k">{{ l.name }}</tspan>
           <tspan :x="l.c.x" :dy="1.2 * 13 * k">{{ l.area.toFixed(2) }} м²</tspan>
         </text>
+      </g>
+      <!-- размеры помещений: длины стен -->
+      <g v-if="editor.layers.roomSizes" class="labels">
         <text
           v-for="l in edgeLabels"
           :key="l.key"
@@ -455,8 +611,23 @@ const cursorClass = computed(() => {
       <!-- рамка мультивыделения -->
       <rect v-if="marquee" :x="marquee.x" :y="marquee.y" :width="marquee.w" :height="marquee.h" class="marquee" />
 
-      <!-- превью проёма -->
-      <polygon v-if="overlay.door" :points="pts(overlay.door.quad)" class="door-preview" :class="{ invalid: !overlay.door.valid }" />
+      <!-- превью проёма при перетаскивании из палитры -->
+      <g v-if="overlay.door">
+        <polygon
+          :points="pts(overlay.door.quad.length > 2 ? overlay.door.quad : thinQuad(overlay.door.quad[0], overlay.door.quad[1]))"
+          class="door-preview"
+          :class="{ invalid: !overlay.door.valid }"
+        />
+        <text
+          :x="overlay.door.center.x"
+          :y="overlay.door.center.y - 16 * k"
+          :font-size="11 * k"
+          text-anchor="middle"
+          class="label door-label"
+        >
+          {{ overlay.door.valid ? `${Math.round(overlay.door.width * 100)} см` : overlay.door.reason }}
+        </text>
+      </g>
 
       <!-- превью прибора с габаритами -->
       <g v-if="itemPreview" :transform="`translate(${itemPreview.p.x} ${itemPreview.p.y})`" class="item-preview">
@@ -499,6 +670,16 @@ const cursorClass = computed(() => {
           :label="editor.mode === 'editRoom' ? 'Готово' : 'Закончить'"
           @click="ctl.cancelDrawing"
         />
+        <template v-if="editor.doorDraft">
+          <Button
+            size="small"
+            label="Применить"
+            icon="pi pi-check"
+            :disabled="!editor.doorDraft.placement.valid"
+            @click="applyDoorDraft"
+          />
+          <Button size="small" severity="secondary" label="Отмена" @click="cancelDoorDraft" />
+        </template>
         <Button
           v-if="editor.pipeEditItemId"
           size="small"
@@ -561,8 +742,49 @@ const cursorClass = computed(() => {
   stroke-linejoin: round;
 }
 /* не .outline: в Tailwind это утилита (CSS-outline вокруг элемента) */
+.walls {
+  fill: url(#wall-hatch);
+  pointer-events: none;
+}
+.hatch-bg {
+  fill: var(--plan-wall);
+}
+.hatch-line {
+  stroke: var(--plan-wall-hatch);
+}
+.label.empty-hint {
+  fill: var(--text-muted);
+}
+.door-draft {
+  fill: color-mix(in srgb, var(--accent) 35%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
+  vector-effect: non-scaling-stroke;
+  cursor: move;
+}
+.door-edit.invalid .door-draft {
+  fill: color-mix(in srgb, var(--status-danger) 35%, transparent);
+  stroke: var(--status-danger);
+}
+.door-end {
+  fill: var(--surface-dark);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  cursor: col-resize;
+}
+.door-edit.invalid .door-end {
+  display: none;
+}
+.door-label {
+  font-weight: 600;
+}
+.door-edit.invalid .door-label {
+  fill: var(--status-danger);
+}
 .room.is-outline {
-  stroke-dasharray: 6 4;
+  stroke-width: 2;
 }
 .room.selected {
   stroke-width: 2.5;

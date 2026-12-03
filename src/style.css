@@ -440,6 +440,9 @@ p {
   --plan-axis: #3f3f46;              /* zinc-700 */
   --plan-label-halo: var(--surface-darkest);
   --plan-outline: #71717a;           /* zinc-500: контур холста */
+  --plan-wall: #3f3f46;              /* zinc-700: стены (холст минус помещения) */
+  --plan-wall-hatch: #52525b;        /* zinc-600: штриховка стен */
+  --plan-wall-stroke: #a1a1aa;       /* zinc-400: контур холста */
   --plan-door: #a1a1aa;              /* zinc-400 */
   --plan-door-stroke: #52525b;       /* zinc-600 */
   --plan-item-stroke: var(--surface-darkest);

@@ -4,9 +4,11 @@
 import { catalogEntry, RECIRC_DIAMETER } from './catalog'
 import {
   doorGeometry,
+  doorOverlapsOthers,
   doorsOfRoom,
   doorsOnEdge,
   edgeRefAt,
+  MIN_DOOR_WIDTH,
   removeBrokenDoors,
   type DoorPlacement,
 } from './geometry/doors'
@@ -184,9 +186,17 @@ export function scaleFloor(doc: ProjectDoc, floor: number, origin: Vec2, fx: num
 
 // ─── Проёмы ────────────────────────────────────────────────────────────────
 
-export function addDoor(doc: ProjectDoc, floor: number, placement: DoorPlacement, width: number): Door {
+/** ширина берётся из размещения: findDoorPlacement уже подогнал её под стену */
+export function addDoor(doc: ProjectDoc, floor: number, placement: DoorPlacement): Door {
   if (!placement.valid || !placement.b) fail(placement.reason ?? 'Здесь нельзя поставить проём')
-  const door: Door = { id: newId(), floor, width, a: { ...placement.a }, b: { ...placement.b! } }
+  if (placement.width < MIN_DOOR_WIDTH - 1e-6) fail(minWidthMessage)
+  const door: Door = {
+    id: newId(),
+    floor,
+    width: placement.width,
+    a: { ...placement.a },
+    b: { ...placement.b! },
+  }
   doc.doors.push(door)
   return door
 }
@@ -195,10 +205,27 @@ export function deleteDoor(doc: ProjectDoc, doorId: Id): void {
   doc.doors = doc.doors.filter((d) => d.id !== doorId)
 }
 
+const minWidthMessage = `Проём не может быть уже ${Math.round(MIN_DOOR_WIDTH * 100)} см`
+
 export function setDoorWidth(doc: ProjectDoc, doorId: Id, width: number): void {
+  updateDoor(doc, doorId, { width })
+}
+
+/**
+ * Сдвиг проёма (в том числе на другую стену) и изменение ширины.
+ * Новое положение проверяется целиком: геометрия, минимальная ширина, пересечения с другими проёмами.
+ */
+export function updateDoor(
+  doc: ProjectDoc,
+  doorId: Id,
+  patch: Partial<Pick<Door, 'a' | 'b' | 'width'>>,
+): void {
   const door = doc.doors.find((d) => d.id === doorId) ?? fail('Проём не найден')
-  if (!doorGeometry(doc, { ...door, width })) fail('Проём такой ширины не помещается в стену')
-  door.width = width
+  const next: Door = { ...door, ...patch, a: { ...(patch.a ?? door.a) }, b: { ...(patch.b ?? door.b) } }
+  if (next.width < MIN_DOOR_WIDTH - 1e-6) fail(minWidthMessage)
+  if (!doorGeometry(doc, next)) fail('Проём такой ширины не помещается в стену')
+  if (doorOverlapsOthers(doc, next)) fail('Проём пересекается с другим проёмом')
+  Object.assign(door, next)
 }
 
 export { doorsOfRoom }

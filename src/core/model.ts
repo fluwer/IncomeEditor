@@ -28,6 +28,10 @@ export interface Room {
 /** Подложка-план этажа. Картинка лежит в assets по assetId. */
 export interface PlanImage {
   assetId: Id
+  /** имя файла картинки (для карточки плана) */
+  name: string
+  /** показывать ли план; прозрачность отдельно и не опускается до нуля */
+  visible: boolean
   widthPx: number
   heightPx: number
   /** метров на пиксель картинки */

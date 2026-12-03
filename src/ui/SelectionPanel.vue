@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import Button from 'primevue/button'
+import Checkbox from 'primevue/checkbox'
 import ColorPicker from 'primevue/colorpicker'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import Slider from 'primevue/slider'
 import * as cmd from '../core/commands'
-import { edgePoints } from '../core/geometry/doors'
+import { edgePoints, isExteriorDoor, MIN_DOOR_WIDTH } from '../core/geometry/doors'
+import { applyDoorDraft, cancelDoorDraft, setDoorDraftWidth } from '../editor2d/doorDraft'
 import { centroid } from '../core/geometry/polygon'
 import { dist } from '../core/geometry/vec'
 import { findRoom, roomArea } from '../core/queries'
@@ -88,12 +90,27 @@ function deleteRoom() {
 
 // ─── Проём ───────────────────────────────────────────────────────────────
 /** проём не может быть шире более короткой из двух стен, в которые он врезан */
-const doorMaxCm = computed(() => {
-  const d0 = door.value
-  if (!d0) return 300
-  const lengths = [edgePoints(doc.value, d0.a), edgePoints(doc.value, d0.b)].map((e) => (e ? dist(e[0], e[1]) : 0))
-  return Math.max(40, Math.floor(Math.min(...lengths) * 100))
-})
+const MIN_CM = Math.round(MIN_DOOR_WIDTH * 100)
+
+function maxWidthCm(refs: (Parameters<typeof edgePoints>[1] | null)[]): number {
+  const lengths = refs.map((r) => {
+    const e = r ? edgePoints(doc.value, r) : null
+    return e ? dist(e[0], e[1]) : Infinity
+  })
+  const min = Math.min(...lengths)
+  return Number.isFinite(min) ? Math.max(MIN_CM, Math.floor(min * 100)) : 300
+}
+
+const doorMaxCm = computed(() => (door.value ? maxWidthCm([door.value.a, door.value.b]) : 300))
+const doorExterior = computed(() => (door.value ? isExteriorDoor(doc.value, door.value) : false))
+
+// черновик проёма: ещё не в документе, применяется кнопкой
+const draft = computed(() => (editor.doorDraft?.floor === editor.floor ? editor.doorDraft : null))
+const draftMaxCm = computed(() => (draft.value ? maxWidthCm([draft.value.placement.a, draft.value.placement.b]) : 300))
+
+function setDraftWidth(cm: number | null) {
+  if (cm) setDoorDraftWidth(cm / 100)
+}
 
 function setDoorWidth(cm: number | null) {
   const d0 = door.value
@@ -131,7 +148,34 @@ function deletePlan() {
 </script>
 
 <template>
-  <section v-if="room" class="panel">
+  <section v-if="draft" class="panel">
+    <div class="panel-title">Новый проём</div>
+    <div class="field">
+      <label for="draft-width">Ширина, см</label>
+      <InputNumber
+        input-id="draft-width"
+        :model-value="Math.round(draft.width * 100)"
+        :min="MIN_CM"
+        :max="draftMaxCm"
+        :step="5"
+        show-buttons
+        size="small"
+        @update:model-value="setDraftWidth"
+      />
+    </div>
+    <div v-if="draft.placement.valid" class="field">
+      <span>Тип</span>
+      <span>{{ draft.placement.exterior ? 'Входной' : 'Межкомнатный' }}</span>
+    </div>
+    <div v-else class="draft-error">{{ draft.placement.reason }}</div>
+    <span class="hint-text">Тяните проём на плане вдоль стены или на другую стену, за края — ширина.</span>
+    <div class="buttons">
+      <Button label="Применить" icon="pi pi-check" size="small" :disabled="!draft.placement.valid" @click="applyDoorDraft" />
+      <Button label="Отмена" severity="secondary" size="small" @click="cancelDoorDraft" />
+    </div>
+  </section>
+
+  <section v-else-if="room" class="panel">
     <div class="panel-title">{{ room.kind === 'outline' ? 'Холст этажа' : 'Помещение' }}</div>
     <template v-if="room.kind === 'room'">
       <div class="kit-field">
@@ -197,7 +241,7 @@ function deletePlan() {
       <InputNumber
         input-id="door-width"
         :model-value="Math.round(door.width * 100)"
-        :min="40"
+        :min="MIN_CM"
         :max="doorMaxCm"
         :step="5"
         show-buttons
@@ -205,6 +249,11 @@ function deletePlan() {
         @update:model-value="setDoorWidth"
       />
     </div>
+    <div class="field">
+      <span>Тип</span>
+      <span>{{ doorExterior ? 'Входной' : 'Межкомнатный' }}</span>
+    </div>
+    <span class="hint-text">Тяните проём на плане вдоль стены или на другую стену, за края — ширина.</span>
     <div class="buttons">
       <Button label="Удалить проём" icon="pi pi-trash" severity="danger" text size="small" @click="deleteDoor" />
     </div>
@@ -212,11 +261,19 @@ function deletePlan() {
 
   <section v-else-if="plan" class="panel">
     <div class="panel-title">План</div>
+    <label class="check">
+      <Checkbox
+        :model-value="plan.visible"
+        binary
+        @update:model-value="(v: boolean) => planEdit((p) => (p.visible = v))"
+      />
+      Показывать план
+    </label>
     <div class="kit-field">
       <span class="kit-label">Прозрачность</span>
       <Slider
         :model-value="plan.opacity"
-        :min="0"
+        :min="0.05"
         :max="1"
         :step="0.01"
         class="slider"
@@ -287,6 +344,10 @@ function deletePlan() {
 }
 .swatch--on {
   border-color: var(--text-primary);
+}
+.draft-error {
+  font-size: var(--font-size-sm);
+  color: var(--status-danger);
 }
 .slider {
   margin: 8px 6px;

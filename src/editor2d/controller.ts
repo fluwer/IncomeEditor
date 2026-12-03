@@ -3,7 +3,7 @@
 
 import { onBeforeUnmount, onMounted, reactive, type Ref } from 'vue'
 import * as cmd from '../core/commands'
-import { findDoorPlacement, type DoorPlacement } from '../core/geometry/doors'
+import { findDoorPlacement, resizeDoorFromEnd, type DoorPlacement } from '../core/geometry/doors'
 import { bbox, centroid } from '../core/geometry/polygon'
 import { alignToPoints, snapToGrid } from '../core/geometry/snap'
 import { closestOnSegment, dist, sub } from '../core/geometry/vec'
@@ -14,12 +14,19 @@ import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { notify } from '../ui/notify'
 import { closeMenu, openMenu, promptNumber, promptState, type MenuOption } from '../ui/services'
+import {
+  applyDoorDraft,
+  cancelDoorDraft,
+  DOOR_SNAP_PX,
+  moveDoorDraft,
+  previewDoor,
+  resizeDoorDraft,
+  startDoorDraft,
+} from './doorDraft'
 import { unshiftPipePoint } from './pipeOffset'
 
 /** порог выравнивания вершин по осям, px */
 const ALIGN_PX = 8
-/** радиус прилипания проёма к стене, px */
-const DOOR_SNAP_PX = 24
 /** минимальная сторона прямоугольной комнаты, м */
 const MIN_RECT = 0.3
 const PAN_KEYS_SPEED = 600 // px/с
@@ -35,6 +42,9 @@ type Hit =
   | { kind: 'midpoint'; room: Id; index: number }
   | { kind: 'edge'; room: Id; index: number }
   | { kind: 'drawStart' }
+  /** тело и торцевые ручки черновика проёма (id = null) или выделенного проёма */
+  | { kind: 'doorBody'; id: Id | null }
+  | { kind: 'doorEnd'; id: Id | null; end: -1 | 1 }
   | null
 
 type Drag =
@@ -46,6 +56,9 @@ type Drag =
   | { kind: 'pipePoint'; id: Id; index: number }
   | { kind: 'marquee'; start: Vec2 }
   | { kind: 'rect'; start: Vec2 }
+  /** id = null — черновик; width — ширина на начало перетаскивания (к ней возвращаемся на длинной стене) */
+  | { kind: 'doorMove'; id: Id | null; width: number }
+  | { kind: 'doorResize'; id: Id | null; end: -1 | 1 }
 
 export interface ItemPreview {
   type: string
@@ -108,6 +121,10 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
         return { kind: d.hit, room: d.room!, index: Number(d.index) }
       case 'drawStart':
         return { kind: 'drawStart' }
+      case 'doorBody':
+        return { kind: 'doorBody', id: d.id || null }
+      case 'doorEnd':
+        return { kind: 'doorEnd', id: d.id || null, end: Number(d.end) < 0 ? -1 : 1 }
     }
     return null
   }
@@ -273,7 +290,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
   /** событие contextmenu приходит после отпускания кнопки, поэтому меню не закрывается сразу же */
   function onContextMenu(e: MouseEvent) {
     e.preventDefault()
-    if (editor.mode !== 'idle' || editor.placing) return
+    if (editor.mode !== 'idle' || editor.placing || editor.doorDraft) return
     contextMenu(hitOf(e.target), e)
   }
 
@@ -348,6 +365,16 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       return
     }
 
+    // черновик проёма перехватывает ввод, пока его не применили или не отменили
+    if (editor.doorDraft) {
+      if (e.button !== 0) return
+      if (hit?.kind === 'doorBody' && hit.id === null)
+        drag = { kind: 'doorMove', id: null, width: editor.doorDraft.width }
+      else if (hit?.kind === 'doorEnd' && hit.id === null) drag = { kind: 'doorResize', id: null, end: hit.end }
+      else drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY }
+      return
+    }
+
     switch (editor.mode) {
       case 'drawPolygon':
         if (e.button === 0) {
@@ -396,8 +423,23 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
         }
         return
       }
-      case 'door':
-        editor.select({ kind: 'door', id: hit.id })
+      case 'door': {
+        // выделенный проём тянется за тело: скользит по стене или переходит на другую
+        const sel = editor.selection
+        if (sel?.kind === 'door' && sel.id === hit.id) {
+          const door = doc().doors.find((d) => d.id === hit.id)
+          if (door) {
+            project.begin()
+            drag = { kind: 'doorMove', id: hit.id, width: door.width }
+          }
+        } else editor.select({ kind: 'door', id: hit.id })
+        return
+      }
+      case 'doorEnd':
+        if (hit.id) {
+          project.begin()
+          drag = { kind: 'doorResize', id: hit.id, end: hit.end }
+        }
         return
       case 'room':
         if (editor.tool === 'multiselect') {
@@ -546,7 +588,29 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       case 'rect':
         overlay.rect = { a: d.start, b: snap(p) }
         return
+      case 'doorMove':
+        if (d.id === null) return moveDoorDraft(p, DOOR_SNAP_PX * px())
+        return moveDoor(d.id, d.width, p)
+      case 'doorResize':
+        if (d.id === null) return resizeDoorDraft(d.end, p)
+        return resizeDoor(d.id, d.end, p)
     }
+  }
+
+  /** поставленный проём: невалидные промежуточные положения пропускаем — дверь стоит в последнем валидном */
+  function moveDoor(id: Id, width: number, p: Vec2) {
+    const pl = findDoorPlacement(doc(), editor.floor, p, width, DOOR_SNAP_PX * px(), {
+      autoFit: true,
+      ignoreDoorId: id,
+    })
+    if (pl?.valid && pl.b) project.live((d) => cmd.updateDoor(d, id, { a: pl.a, b: pl.b!, width: pl.width }))
+  }
+
+  function resizeDoor(id: Id, end: -1 | 1, p: Vec2) {
+    const door = doc().doors.find((d) => d.id === id)
+    if (!door) return
+    const r = resizeDoorFromEnd(doc(), door, end, p)
+    if (r) project.live((d) => cmd.updateDoor(d, id, { a: { ...door.a, t: r.t }, width: r.width }))
   }
 
   function onPointerUp(e: PointerEvent) {
@@ -567,6 +631,10 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       case 'item':
       case 'pipePoint':
         project.commit()
+        return
+      case 'doorMove':
+      case 'doorResize':
+        if (d.id !== null) project.commit()
         return
       case 'marquee': {
         overlay.marquee = null
@@ -608,7 +676,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     }
     const p = toWorld(e)
     if (placing.kind === 'door') {
-      overlay.door = findDoorPlacement(doc(), editor.floor, p, placing.width, DOOR_SNAP_PX * px())
+      overlay.door = previewDoor(p, DOOR_SNAP_PX * px())
     } else {
       const sp = snap(p)
       overlay.item = { type: placing.type, p: sp, valid: !!roomAt(doc(), editor.floor, sp) }
@@ -626,9 +694,9 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     if (!overCanvas(e)) return
     const floor = editor.floor
     if (placing.kind === 'door') {
-      if (!door) return notify.warning('Проём нужно поставить на стену между помещениями')
-      const created = project.run((d) => cmd.addDoor(d, floor, door, placing.width))
-      if (created) editor.select({ kind: 'door', id: created.id })
+      // на стене появляется черновик: его можно подвинуть и подогнать, в документ — по «Применить»
+      if (!door) return notify.warning('Проём ставится на стену помещения')
+      startDoorDraft(door)
     } else if (item) {
       const created = project.run((d) => cmd.placeItem(d, placing.type, floor, item.p))
       if (created) editor.select({ kind: 'item', id: created.id })
@@ -663,6 +731,10 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       project.redo()
       pruneSelection()
       return
+    }
+    if (editor.doorDraft) {
+      if (code === 'Enter') return applyDoorDraft()
+      if (code === 'Escape' || code === 'Delete' || code === 'Backspace') return cancelDoorDraft()
     }
     if (code === 'Escape') {
       if (editor.placing) {

@@ -113,7 +113,8 @@ function toggleFullscreen() {
       </button>
       <Popover ref="displayPopover">
         <div class="display-options">
-          <label class="check"><Checkbox v-model="editor.layers.labels" binary />Подписи помещений</label>
+          <label class="check"><Checkbox v-model="editor.layers.roomNames" binary />Подписи помещений</label>
+          <label class="check"><Checkbox v-model="editor.layers.roomSizes" binary />Размеры помещений</label>
           <label class="check"><Checkbox v-model="editor.layers.pipes" binary />Трубы</label>
           <label class="check"><Checkbox v-model="editor.layers.plans" binary />Планы</label>
           <label class="check"><Checkbox v-model="editor.seeOnlyCurrentFloor" binary />В 3D только текущий этаж</label>

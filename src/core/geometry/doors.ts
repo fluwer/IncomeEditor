@@ -8,6 +8,13 @@ export const MAX_WALL_THICKNESS = 0.8
 /** насколько проём заходит внутрь комнат, чтобы объединение полигонов склеилось */
 const DOOR_OVERLAP = 0.01
 
+/** минимальная и стандартная ширина проёма, м; шаг подгонки ширины */
+export const MIN_DOOR_WIDTH = 0.6
+export const DEFAULT_DOOR_WIDTH = 0.9
+export const DOOR_WIDTH_STEP = 0.05
+
+const floorToStep = (w: number) => Math.floor(w / DOOR_WIDTH_STEP + 1e-6) * DOOR_WIDTH_STEP
+
 export function edgeIndex(room: Room, v1: string, v2: string): number {
   const n = room.vertices.length
   for (let i = 0; i < n; i++) {
@@ -96,12 +103,19 @@ function computeDoorQuad(
 }
 
 /** занят ли участок ребра другим проёмом */
-function overlapsExistingDoor(doc: ProjectDoc, ref: EdgeRef, center: Vec2, width: number): boolean {
+function overlapsExistingDoor(
+  doc: ProjectDoc,
+  ref: EdgeRef,
+  center: Vec2,
+  width: number,
+  ignoreDoorId?: string,
+): boolean {
   for (const d of doc.doors) {
+    if (d.id === ignoreDoorId) continue
     const g = doorGeometry(doc, d)
     if (!g) continue
     const c = sameEdge(d.a, ref) ? g.centerA : sameEdge(d.b, ref) ? g.centerB : null
-    if (c && dist(c, center) < (width + d.width) / 2) return true
+    if (c && dist(c, center) < (width + d.width) / 2 - 1e-6) return true
   }
   return false
 }
@@ -111,24 +125,43 @@ export interface DoorPlacement {
   reason?: string
   a: EdgeRef & { t: number }
   b: EdgeRef | null
+  /** итоговая ширина (с подгонкой под стену) */
+  width: number
+  /** проём между помещением и холстом — входная дверь, выход на балкон */
+  exterior: boolean
   /** превью: проём, если найдено парное ребро, иначе отрезок на основном ребре */
   quad: Vec2[]
   along: Vec2
   center: Vec2
 }
 
-/** Поиск места для проёма возле точки p (порт PolygonUtils.TryFindSecondaryEdgeSegment) */
+export interface PlacementOptions {
+  /** не считать эту дверь при проверке пересечений (дверь, которую сейчас двигают) */
+  ignoreDoorId?: string
+  /** уменьшить ширину до доступной, если стена короче (не меньше MIN_DOOR_WIDTH) */
+  autoFit?: boolean
+}
+
+/**
+ * Поиск места для проёма возле точки p (порт PolygonUtils.TryFindSecondaryEdgeSegment).
+ * Ребро a — всегда ребро помещения; ребро b — ребро соседнего помещения или холста
+ * (внешняя дверь). Курсор можно подвести и к ребру холста — тогда ищется помещение за стеной.
+ */
 export function findDoorPlacement(
   doc: ProjectDoc,
   floor: number,
   p: Vec2,
   width: number,
   snapDistance: number,
+  opts: PlacementOptions = {},
 ): DoorPlacement | null {
-  const rooms = roomsOnFloor(doc, floor).filter((r) => r.kind === 'room')
-  // ближайшее ребро
-  let best: { room: Room; index: number; dist: number; t: number } | null = null
-  for (const room of rooms) {
+  const all = roomsOnFloor(doc, floor)
+  const rooms = all.filter((r) => r.kind === 'room')
+  const outline = all.find((r) => r.kind === 'outline')
+
+  // ближайшее ребро — у помещений и у холста
+  let best: { room: Room; index: number; dist: number; point: Vec2 } | null = null
+  for (const room of all) {
     const n = room.vertices.length
     for (let i = 0; i < n; i++) {
       const hit = closestOnSegment(p, room.vertices[i], room.vertices[(i + 1) % n])
@@ -137,44 +170,174 @@ export function findDoorPlacement(
   }
   if (!best) return null
 
-  const { room, index } = best
-  const n = room.vertices.length
-  const a1 = room.vertices[index]
-  const a2 = room.vertices[(index + 1) % n]
+  // курсор у ребра холста: дверью считаем ребро помещения за этой стеной
+  let a: { room: Room; index: number } | null = best.room.kind === 'room' ? best : null
+  if (!a && outline) a = roomEdgeBehindOutline(rooms, outline, best.index, best.point)
+  if (!a) return null
+  const aRoom = a.room
+
+  const n = aRoom.vertices.length
+  const a1 = aRoom.vertices[a.index]
+  const a2 = aRoom.vertices[(a.index + 1) % n]
   const la = dist(a1, a2)
   const along = norm(sub(a2, a1))
-  const aRef = { ...edgeRefAt(room, index), t: la > width ? clampT(best.t, la, width) : 0.5 }
-  const center = lerp(a1, a2, aRef.t)
-  const half = mul(along, width / 2)
-  const flat = [sub(center, half), add(center, half)]
-  const fail = (reason: string): DoorPlacement => ({ valid: false, reason, a: aRef, b: null, quad: flat, along, center })
+  // желаемый центр — проекция курсора на ребро a, в метрах от a1
+  const sWanted = Math.min(la, Math.max(0, dot(sub(p, a1), along)))
+  const aEdge = edgeRefAt(aRoom, a.index)
+  const mid = lerp(a1, a2, 0.5)
 
-  if (la < width) return fail('Стена короче проёма')
-  if (overlapsExistingDoor(doc, aRef, center, width)) return fail('На стене уже есть проём')
+  const fail = (reason: string): DoorPlacement => {
+    const w = Math.min(width, la)
+    const s = Math.min(la - w / 2, Math.max(w / 2, sWanted))
+    const center = add(a1, mul(along, s))
+    const half = mul(along, w / 2)
+    return {
+      valid: false,
+      reason,
+      a: { ...aEdge, t: la > 0 ? s / la : 0.5 },
+      b: null,
+      width: w,
+      exterior: false,
+      quad: [sub(center, half), add(center, half)],
+      along,
+      center,
+    }
+  }
 
-  const normal = outwardNormal(room.vertices, index)
-  let found: { ref: EdgeRef; geometry: DoorGeometry; gap: number } | null = null
-  for (const other of rooms) {
-    if (other.id === room.id) continue
+  const normal = outwardNormal(aRoom.vertices, a.index)
+  const candidates = [...rooms.filter((r) => r.id !== aRoom.id), ...(outline ? [outline] : [])]
+  let found: DoorPlacement | null = null
+  let foundGap = Infinity
+  let reason = 'За стеной нет помещения или холста'
+
+  for (const other of candidates) {
     const m = other.vertices.length
     for (let j = 0; j < m; j++) {
       const b1 = other.vertices[j]
       const b2 = other.vertices[(j + 1) % m]
-      const g = computeDoorQuad([a1, a2], aRef.t, [b1, b2], width, 0)
+      if (Math.abs(cross(along, norm(sub(b2, b1)))) > 0.05) continue
+      // ребро b должно лежать снаружи помещения a, не дальше толщины стены
+      const offset = dot(sub(b1, mid), normal)
+      if (offset <= 1e-6 || offset > MAX_WALL_THICKNESS) continue
+      // общий участок рёбер a и b вдоль a
+      const s1 = dot(sub(b1, a1), along)
+      const s2 = dot(sub(b2, a1), along)
+      const lo = Math.max(0, Math.min(s1, s2))
+      const hi = Math.min(la, Math.max(s1, s2))
+      if (hi - lo <= 1e-6) continue
+      let w = width
+      if (hi - lo < w - 1e-6) {
+        if (!opts.autoFit) {
+          reason = 'Стена короче проёма'
+          continue
+        }
+        w = floorToStep(hi - lo)
+      }
+      if (w < MIN_DOOR_WIDTH - 1e-6) {
+        reason = `Стена короче ${Math.round(MIN_DOOR_WIDTH * 100)} см`
+        continue
+      }
+      const s = Math.min(hi - w / 2, Math.max(lo + w / 2, sWanted))
+      const t = s / la
+      const g = computeDoorQuad([a1, a2], t, [b1, b2], w, 0)
       if (!g) continue
-      const gap = dist(g.centerA, g.centerB)
-      // парное ребро должно лежать снаружи комнаты a, по направлению внешней нормали
-      if (gap > 1e-6 && dot(norm(sub(g.centerB, g.centerA)), normal) < 0.5) continue
       const ref = edgeRefAt(other, j)
-      if (overlapsExistingDoor(doc, ref, g.centerB, width)) continue
-      // проём не должен пересекать третью комнату
-      const mid = lerp(g.centerA, g.centerB, 0.5)
-      if (rooms.some((r) => r.id !== room.id && r.id !== other.id && pointInPolygon(mid, r.vertices))) continue
-      if (!found || gap < found.gap) found = { ref, geometry: g, gap }
+      if (
+        overlapsExistingDoor(doc, aEdge, g.centerA, w, opts.ignoreDoorId) ||
+        overlapsExistingDoor(doc, ref, g.centerB, w, opts.ignoreDoorId)
+      ) {
+        reason = 'На стене уже есть проём'
+        continue
+      }
+      // проём не должен пересекать третье помещение
+      const middle = lerp(g.centerA, g.centerB, 0.5)
+      if (rooms.some((r) => r.id !== aRoom.id && r.id !== other.id && pointInPolygon(middle, r.vertices))) continue
+      if (offset < foundGap) {
+        foundGap = offset
+        found = {
+          valid: true,
+          a: { ...aEdge, t },
+          b: ref,
+          width: w,
+          exterior: other.kind === 'outline',
+          quad: g.quad,
+          along,
+          center: g.centerA,
+        }
+      }
     }
   }
-  if (!found) return fail('Не найдена соседняя комната за стеной')
-  return { valid: true, a: aRef, b: found.ref, quad: found.geometry.quad, along, center }
+  return found ?? fail(reason)
+}
+
+/** ребро помещения, параллельное ребру холста и лежащее за ним внутри (на толщину стены) */
+function roomEdgeBehindOutline(
+  rooms: Room[],
+  outline: Room,
+  outlineIndex: number,
+  point: Vec2,
+): { room: Room; index: number } | null {
+  const n = outline.vertices.length
+  const o1 = outline.vertices[outlineIndex]
+  const o2 = outline.vertices[(outlineIndex + 1) % n]
+  const dir = norm(sub(o2, o1))
+  let best: { room: Room; index: number; gap: number } | null = null
+  for (const room of rooms) {
+    const m = room.vertices.length
+    for (let i = 0; i < m; i++) {
+      const r1 = room.vertices[i]
+      const r2 = room.vertices[(i + 1) % m]
+      if (Math.abs(cross(dir, norm(sub(r2, r1)))) > 0.05) continue
+      const hit = closestOnSegment(point, r1, r2)
+      // точка у наружной стены должна проецироваться внутрь ребра помещения
+      if (hit.t <= 0 || hit.t >= 1) continue
+      // и лежать снаружи помещения, на расстоянии не больше толщины стены
+      if (dot(sub(point, hit.point), outwardNormal(room.vertices, i)) <= 0) continue
+      if (hit.dist > MAX_WALL_THICKNESS) continue
+      if (!best || hit.dist < best.gap) best = { room, index: i, gap: hit.dist }
+    }
+  }
+  return best
+}
+
+/**
+ * Изменение ширины проёма за один край: противоположный край остаётся на месте.
+ * Возвращает новые t и ширину или null, если такой проём не помещается.
+ */
+export function resizeDoorFromEnd(
+  doc: ProjectDoc,
+  door: Pick<Door, 'a' | 'b' | 'width'>,
+  end: -1 | 1,
+  cursor: Vec2,
+): { t: number; width: number } | null {
+  const ea = edgePoints(doc, door.a)
+  const g = doorGeometry(doc, door, 0)
+  if (!ea || !g) return null
+  const [a1, a2] = ea
+  const la = dist(a1, a2)
+  const sCenter = dot(sub(g.centerA, a1), g.along)
+  const sFixed = sCenter - (end * door.width) / 2
+  const sCursor = Math.min(la, Math.max(0, dot(sub(cursor, a1), g.along)))
+  const width = Math.max(MIN_DOOR_WIDTH, Math.round(Math.abs(sCursor - sFixed) / DOOR_WIDTH_STEP) * DOOR_WIDTH_STEP)
+  const s = sFixed + (end * width) / 2
+  if (s - width / 2 < -1e-6 || s + width / 2 > la + 1e-6) return null
+  const t = s / la
+  if (!doorGeometry(doc, { ...door, a: { ...door.a, t }, width }, 0)) return null
+  return { t, width }
+}
+
+/** проём между помещением и холстом */
+export const isExteriorDoor = (doc: ProjectDoc, door: Pick<Door, 'b'>): boolean =>
+  findRoom(doc, door.b.roomId)?.kind === 'outline'
+
+/** пересекается ли проём с другими проёмами на тех же стенах */
+export function doorOverlapsOthers(doc: ProjectDoc, door: Door): boolean {
+  const g = doorGeometry(doc, door, 0)
+  if (!g) return true
+  return (
+    overlapsExistingDoor(doc, door.a, g.centerA, door.width, door.id) ||
+    overlapsExistingDoor(doc, door.b, g.centerB, door.width, door.id)
+  )
 }
 
 /** Удаляет проёмы, которые после изменения геометрии перестали быть корректными */

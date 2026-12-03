@@ -46,6 +46,8 @@ export async function importPlan(floor: number): Promise<boolean> {
     project.run((d) => {
       d.floors[floor].plan = {
         assetId,
+        name: file.name.replace(/\.[^.]+$/, ''),
+        visible: true,
         widthPx: w,
         heightPx: h,
         metersPerPixel: DEFAULT_METERS_PER_PIXEL,

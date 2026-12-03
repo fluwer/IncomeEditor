@@ -16,6 +16,9 @@ export const projectSchema = z.object({
       plan: z
         .object({
           assetId: z.string(),
+          // поля появились позже — у старых проектов подставляются значения по умолчанию
+          name: z.string().default('План'),
+          visible: z.boolean().default(true),
           widthPx: z.number(),
           heightPx: z.number(),
           metersPerPixel: z.number().positive(),

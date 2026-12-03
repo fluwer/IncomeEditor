@@ -5,10 +5,10 @@ import Tab from 'primevue/tab'
 import TabList from 'primevue/tablist'
 import Tabs from 'primevue/tabs'
 import { CATALOG } from '../core/catalog'
-import { DEFAULT_DOOR_WIDTH, useEditorStore, type Placing, type Tab as EditorTab } from '../stores/editor'
+import { useEditorStore, type Placing, type Tab as EditorTab } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { notify } from './notify'
-import { importPlan } from './planImport'
+import PlanCard from './PlanCard.vue'
 import { tokenVar } from './tokens'
 
 const editor = useEditorStore()
@@ -26,9 +26,6 @@ function startPlacing(e: PointerEvent, placing: Placing) {
   editor.placing = placing
 }
 
-async function loadPlan() {
-  if (await importPlan(editor.floor)) emit('planLoaded')
-}
 
 const stubs = [
   { label: 'Окна', icon: 'pi pi-stop' },
@@ -48,8 +45,8 @@ const stubs = [
 
     <div class="palette-body">
       <template v-if="editor.tab === 'markup'">
-        <div class="section-label">План</div>
-        <Button label="Загрузить план" icon="pi pi-image" severity="secondary" size="small" fluid @click="loadPlan" />
+        <div class="section-label">План этажа</div>
+        <PlanCard @loaded="emit('planLoaded')" />
 
         <div class="section-label">Контуры</div>
         <Button
@@ -74,7 +71,7 @@ const stubs = [
 
         <div class="section-label">Элементы</div>
         <div class="tiles">
-          <div class="tile" @pointerdown="startPlacing($event, { kind: 'door', width: DEFAULT_DOOR_WIDTH })">
+          <div class="tile" @pointerdown="startPlacing($event, { kind: 'door' })">
             <span class="tile-mark tile-mark--door" />
             <span>Дверь</span>
           </div>

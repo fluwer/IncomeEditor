@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { reactive } from 'vue'
 import * as cmd from './commands'
-import { doorGeometry, findDoorPlacement } from './geometry/doors'
+import { doorGeometry, findDoorPlacement, isExteriorDoor, resizeDoorFromEnd } from './geometry/doors'
 import { area, centroid, ensureClockwise, isClockwise, outwardNormal } from './geometry/polygon'
 import { alignToPoints, snapToGrid } from './geometry/snap'
 import { wallPolygons } from './geometry/walls'
@@ -74,6 +74,8 @@ describe('комнаты', () => {
     const doc = createEmptyProject('p', 'Тест')
     doc.floors[3].plan = {
       assetId: 'img',
+      name: 'План',
+      visible: true,
       widthPx: 1000,
       heightPx: 600,
       metersPerPixel: 0.01,
@@ -103,7 +105,7 @@ describe('проёмы', () => {
     expect(placement.valid).toBe(true)
     expect(placement.a.roomId).toBe(a.id)
     expect(placement.b!.roomId).toBe(b.id)
-    const door = cmd.addDoor(doc, 1, placement, 0.9)
+    const door = cmd.addDoor(doc, 1, placement)
     const g = doorGeometry(doc, door, 0)!
     expect(g.centerA.x).toBeCloseTo(4.9)
     expect(g.centerB.x).toBeCloseTo(5.1)
@@ -111,7 +113,7 @@ describe('проёмы', () => {
 
   it('смена ширины проёма: допустимая применяется, слишком широкая — отказ', () => {
     const { doc } = twoRooms()
-    const door = cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 3 }, 0.9, 0.3)!, 0.9)
+    const door = cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 3 }, 0.9, 0.3)!)
     cmd.setDoorWidth(doc, door.id, 1.5)
     expect(doorGeometry(doc, door, 0)!.quad[1].y - doorGeometry(doc, door, 0)!.quad[0].y).toBeCloseTo(1.5)
     // стены по 6 м
@@ -119,15 +121,81 @@ describe('проёмы', () => {
     expect(door.width).toBe(1.5)
   })
 
-  it('не ставит проём во внешнюю стену', () => {
+  it('внешняя дверь: помещение ↔ холст, курсор у любой из двух стен', () => {
+    const { doc, a } = twoRooms()
+    const outline = doc.rooms[0]
+    // у стены помещения (x = 0) и у стены холста (x = −0.1) — один и тот же проём
+    for (const p of [{ x: 0.02, y: 3 }, { x: -0.08, y: 3 }]) {
+      const pl = findDoorPlacement(doc, 1, p, 0.9, 0.3)!
+      expect(pl.valid).toBe(true)
+      expect(pl.exterior).toBe(true)
+      expect(pl.a.roomId).toBe(a.id)
+      expect(pl.b!.roomId).toBe(outline.id)
+    }
+    const door = cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 0.02, y: 3 }, 0.9, 0.3)!)
+    expect(isExteriorDoor(doc, door)).toBe(true)
+  })
+
+  it('внешняя дверь прорезает наружную стену: дырка помещения сливается с внешним контуром', () => {
     const { doc } = twoRooms()
-    const placement = findDoorPlacement(doc, 1, { x: 0.02, y: 3 }, 0.9, 0.3)!
-    expect(placement.valid).toBe(false)
+    expect(wallPolygons(doc, 1)[0]).toHaveLength(3)
+    cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 0.02, y: 3 }, 0.9, 0.3)!)
+    const walls = wallPolygons(doc, 1)
+    // осталась одна дырка — второе помещение
+    expect(walls.reduce((s, poly) => s + poly.length - 1, 0)).toBe(1)
+  })
+
+  it('на холсте без помещений проём не ставится', () => {
+    const doc = createEmptyProject('p', 'Тест')
+    cmd.createRoom(doc, 1, rect(0, 0, 5, 5))
+    expect(findDoorPlacement(doc, 1, { x: 0.02, y: 2 }, 0.9, 0.3)).toBeNull()
+  })
+
+  it('подгонка ширины под короткую стену и минимум 60 см', () => {
+    const shortWall = (h: number) => {
+      const doc = createEmptyProject('p', 'Тест')
+      cmd.createRoom(doc, 1, rect(-0.1, -0.1, 4.5, h + 0.2))
+      cmd.createRoom(doc, 1, rect(0, 0, 2, h))
+      cmd.createRoom(doc, 1, rect(2.2, 0, 2, h))
+      return doc
+    }
+    const doc = shortWall(0.8)
+    const fitted = findDoorPlacement(doc, 1, { x: 1.98, y: 0.4 }, 0.9, 0.3, { autoFit: true })!
+    expect(fitted.valid).toBe(true)
+    expect(fitted.width).toBeCloseTo(0.8)
+    const strict = findDoorPlacement(doc, 1, { x: 1.98, y: 0.4 }, 0.9, 0.3)!
+    expect(strict.valid).toBe(false)
+    const tooShort = findDoorPlacement(shortWall(0.5), 1, { x: 1.98, y: 0.25 }, 0.9, 0.3, { autoFit: true })!
+    expect(tooShort.valid).toBe(false)
+    expect(tooShort.reason).toContain('60 см')
+  })
+
+  it('перемещение и изменение ширины поставленного проёма', () => {
+    const { doc } = twoRooms()
+    const door = cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 3 }, 0.9, 0.3)!)
+    // на своём месте проём не мешает сам себе
+    expect(findDoorPlacement(doc, 1, { x: 4.88, y: 3 }, 0.9, 0.3)!.valid).toBe(false)
+    const here = findDoorPlacement(doc, 1, { x: 4.88, y: 1 }, 0.9, 0.3, { ignoreDoorId: door.id })!
+    expect(here.valid).toBe(true)
+    cmd.updateDoor(doc, door.id, { a: here.a, b: here.b!, width: here.width })
+    expect(doorGeometry(doc, door, 0)!.centerA.y).toBeCloseTo(1)
+    // за край: противоположный край остаётся на месте
+    const g = doorGeometry(doc, door, 0)!
+    const fixedEnd = g.centerA.y - (g.along.y * door.width) / 2
+    const r = resizeDoorFromEnd(doc, door, 1, { x: 4.9, y: fixedEnd + g.along.y * 1.2 })!
+    expect(r.width).toBeCloseTo(1.2)
+    cmd.updateDoor(doc, door.id, { a: { ...door.a, t: r.t }, width: r.width })
+    const g2 = doorGeometry(doc, door, 0)!
+    expect(g2.centerA.y - (g2.along.y * door.width) / 2).toBeCloseTo(fixedEnd)
+    // уже 60 см и шире стены — отказ, проём не меняется
+    expect(() => cmd.setDoorWidth(doc, door.id, 0.5)).toThrow(cmd.UserError)
+    expect(() => cmd.setDoorWidth(doc, door.id, 7)).toThrow(cmd.UserError)
+    expect(door.width).toBeCloseTo(1.2)
   })
 
   it('удаляет проём, если комнату растащили', () => {
     const { doc, a, b } = twoRooms()
-    cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 3 }, 0.9, 0.3)!, 0.9)
+    cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 3 }, 0.9, 0.3)!)
     cmd.moveRooms(doc, [b.id], { x: 2, y: 0 })
     expect(cmd.finalizeGeometry(doc, [a.id, b.id])).toBe(1)
     expect(doc.doors).toHaveLength(0)
@@ -138,7 +206,7 @@ describe('проёмы', () => {
     const before = wallPolygons(doc, 1)
     expect(before).toHaveLength(1)
     expect(before[0]).toHaveLength(3) // контур + две дырки
-    cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 3 }, 0.9, 0.3)!, 0.9)
+    cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 3 }, 0.9, 0.3)!)
     const after = wallPolygons(doc, 1)
     expect(after[0]).toHaveLength(2) // дырки слились через проём
   })
@@ -216,5 +284,25 @@ describe('сериализация', () => {
     const { doc } = twoRooms()
     cmd.placeItem(doc, 'bath', 1, { x: 2, y: 2 })
     expect(parseProject(JSON.parse(JSON.stringify(doc)))).toEqual(doc)
+  })
+
+  it('план из старого проекта без name и visible читается со значениями по умолчанию', () => {
+    const { doc } = twoRooms()
+    const raw = JSON.parse(JSON.stringify(doc))
+    raw.floors[1].plan = {
+      assetId: 'img',
+      widthPx: 100,
+      heightPx: 100,
+      metersPerPixel: 0.01,
+      scaleY: 1,
+      x: 0,
+      y: 0,
+      rotation: 0,
+      opacity: 0.35,
+      calibrated: false,
+    }
+    const plan = parseProject(raw).floors[1].plan!
+    expect(plan.visible).toBe(true)
+    expect(plan.name).toBe('План')
   })
 })

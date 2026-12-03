@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
+import type { DoorPlacement } from '../core/geometry/doors'
 import type { Id, Room, Vec2 } from '../core/model'
 
 export type Tool = 'select' | 'multiselect' | 'move'
@@ -14,9 +15,17 @@ export type Selection =
   | null
 
 /** то, что пользователь тащит из палитры */
-export type Placing = { kind: 'item'; type: string } | { kind: 'door'; width: number } | null
+export type Placing = { kind: 'item'; type: string } | { kind: 'door' } | null
 
-export const DEFAULT_DOOR_WIDTH = 0.9
+/**
+ * Черновик проёма: поставлен на стену, но ещё не применён (не в документе и не в истории).
+ * width — ширина, которую хочет пользователь; placement.width — подогнанная под текущую стену.
+ */
+export interface DoorDraft {
+  floor: number
+  width: number
+  placement: DoorPlacement
+}
 
 /** Состояние интерфейса: не сохраняется в проект и не попадает в историю */
 export const useEditorStore = defineStore('editor', () => {
@@ -36,8 +45,10 @@ export const useEditorStore = defineStore('editor', () => {
   const drawPoints = ref<Vec2[]>([])
   const placing = ref<Placing>(null)
   const clipboardOutline = ref<Room | null>(null)
+  const doorDraft = ref<DoorDraft | null>(null)
 
-  const layers = reactive({ labels: true, pipes: true, plans: true })
+  /** roomNames — названия и площади помещений (и подписи приборов), roomSizes — длины стен */
+  const layers = reactive({ roomNames: true, roomSizes: true, pipes: true, plans: true })
   const seeOnlyCurrentFloor = ref(true)
   const snap = reactive({ enabled: true, step: 0.05 })
   /** 2D-камера: центр в метрах и масштаб в пикселях на метр */
@@ -51,6 +62,7 @@ export const useEditorStore = defineStore('editor', () => {
 
   function resetModes(): void {
     mode.value = 'idle'
+    doorDraft.value = null
     editRoomId.value = null
     drawPoints.value = []
     pipeEditItemId.value = null
@@ -101,6 +113,7 @@ export const useEditorStore = defineStore('editor', () => {
     drawPoints,
     placing,
     clipboardOutline,
+    doorDraft,
     layers,
     seeOnlyCurrentFloor,
     snap,
