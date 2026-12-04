@@ -5,6 +5,9 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { catalogEntry, MODEL_ROTATION, WATER_KIND_COLOR } from '../core/catalog'
 import { bbox } from '../core/geometry/polygon'
+import { doorGeometry } from '../core/geometry/doors'
+import { openingBands } from '../core/geometry/openings'
+import { add, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
 import { wallPolygons } from '../core/geometry/walls'
 import type { Item, ProjectDoc, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor } from '../core/pipes/routing'
@@ -125,20 +128,38 @@ export class Scene3D {
     if (!rooms.some((r) => r.kind === 'room')) return
     // стены: холст минус комнаты и проёмы, выдавленные на высоту этажа
     const wallMat = new THREE.MeshStandardMaterial({ color: tokenColor('--scene-wall'), roughness: 0.85 })
+    const edgeMat = new THREE.LineBasicMaterial({ color: tokenColor('--scene-edge') })
     for (const poly of wallPolygons(doc, floor)) {
       const s = shape(poly[0])
       for (const hole of poly.slice(1)) s.holes.push(new THREE.Path(hole.map(toShapePoint)))
-      const geo = new THREE.ExtrudeGeometry(s, { depth: height, bevelEnabled: false })
-      geo.rotateX(-Math.PI / 2)
-      const mesh = new THREE.Mesh(geo, wallMat)
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-      group.add(mesh)
-      const edges = new THREE.LineSegments(
-        new THREE.EdgesGeometry(geo, 30),
-        new THREE.LineBasicMaterial({ color: tokenColor('--scene-edge') }),
-      )
-      group.add(edges)
+      addPrism(group, s, 0, height, wallMat, edgeMat)
+    }
+    // проёмы вырезаны на всю высоту — возвращаем перемычку над ними и подоконную часть окон
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: tokenColor('--scene-glass'),
+      transparent: true,
+      opacity: 0.35,
+      roughness: 0.1,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    for (const door of doc.doors) {
+      if (door.floor !== floor) continue
+      const g = doorGeometry(doc, door, 0)
+      if (!g) continue
+      const bands = openingBands(door, height)
+      for (const band of [bands.below, bands.above]) {
+        if (band) addPrism(group, shape(g.quad), band[0], band[1], wallMat, edgeMat)
+      }
+      if (door.kind === 'window') {
+        // стекло — тонкая пластина по середине толщины стены
+        const m0 = lerp(g.quad[0], g.quad[3], 0.5)
+        const m1 = lerp(g.quad[1], g.quad[2], 0.5)
+        const n = mul(norm(perp(sub(m1, m0))), 0.01)
+        const pane = [add(m0, n), add(m1, n), sub(m1, n), sub(m0, n)]
+        const top = Math.min(height, door.sill + door.height)
+        addPrism(group, shape(pane), door.sill, top, glassMat, null)
+      }
     }
   }
 
@@ -225,6 +246,26 @@ export class Scene3D {
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }
+}
+
+/** вертикальная призма по контуру в плане: от высоты from до to над полом этажа */
+function addPrism(
+  group: THREE.Group,
+  s: THREE.Shape,
+  from: number,
+  to: number,
+  material: THREE.Material,
+  edgeMaterial: THREE.LineBasicMaterial | null,
+) {
+  if (to - from < 1e-4) return
+  const geo = new THREE.ExtrudeGeometry(s, { depth: to - from, bevelEnabled: false })
+  geo.rotateX(-Math.PI / 2)
+  geo.translate(0, from, 0)
+  const mesh = new THREE.Mesh(geo, material)
+  mesh.castShadow = material.transparent !== true
+  mesh.receiveShadow = true
+  group.add(mesh)
+  if (edgeMaterial) group.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), edgeMaterial))
 }
 
 /** Y плана инвертируем, чтобы после поворота вокруг X получить (x, h, y) без зеркала */

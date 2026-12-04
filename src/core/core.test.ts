@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { reactive } from 'vue'
 import * as cmd from './commands'
-import { doorGeometry, findDoorPlacement, isExteriorDoor, resizeDoorFromEnd } from './geometry/doors'
+import {
+  doorGeometry,
+  findDoorPlacement,
+  isExteriorDoor,
+  OPENING_DEFAULTS,
+  resizeDoorFromEnd,
+} from './geometry/doors'
+import { openingBands } from './geometry/openings'
 import { area, centroid, ensureClockwise, isClockwise, outwardNormal } from './geometry/polygon'
 import { alignToPoints, snapToGrid } from './geometry/snap'
 import { wallPolygons } from './geometry/walls'
@@ -169,6 +176,35 @@ describe('проёмы', () => {
     expect(high.b!.roomId).toBe(neighbour.id)
   })
 
+  it('перемычка и подоконная часть: что остаётся от стены над и под проёмом', () => {
+    expect(openingBands({ sill: 0, height: 2.1 }, 2.5)).toEqual({ below: null, above: [2.1, 2.5] })
+    const w = openingBands({ sill: 0.8, height: 1.4 }, 2.5)
+    expect(w.below).toEqual([0, 0.8])
+    expect(w.above![0]).toBeCloseTo(2.2)
+    expect(w.above![1]).toBeCloseTo(2.5)
+    expect(openingBands({ sill: 0, height: 2.5 }, 2.5).above).toBeNull()
+  })
+
+  it('окно: размеры по умолчанию, минимум 40 см, высоты не выше потолка', () => {
+    const doc = createEmptyProject('p', 'Тест')
+    cmd.createRoom(doc, 1, rect(-0.1, -0.1, 4.5, 0.7))
+    cmd.createRoom(doc, 1, rect(0, 0, 2, 0.5))
+    cmd.createRoom(doc, 1, rect(2.2, 0, 2, 0.5))
+    const opts = (kind: 'door' | 'window') => ({ autoFit: true, minWidth: OPENING_DEFAULTS[kind].minWidth })
+    // стена 0.5 м: окно встаёт (уже 0.5), дверь — нет
+    const win = findDoorPlacement(doc, 1, { x: 1.98, y: 0.25 }, 1.2, 0.3, opts('window'))!
+    expect(win.valid).toBe(true)
+    expect(win.width).toBeCloseTo(0.5)
+    expect(findDoorPlacement(doc, 1, { x: 1.98, y: 0.25 }, 0.9, 0.3, opts('door'))!.valid).toBe(false)
+    const w = cmd.addDoor(doc, 1, win, 'window')
+    expect(w).toMatchObject({ kind: 'window', sill: 0.8, height: 1.4 })
+    // потолок 2.5: подоконник 1.2 + высота 1.4 не помещается
+    expect(() => cmd.setOpeningHeights(doc, w.id, { sill: 1.2 })).toThrow(cmd.UserError)
+    expect(w.sill).toBe(0.8)
+    cmd.setOpeningHeights(doc, w.id, { sill: 0.9, height: 1.5 })
+    expect(w).toMatchObject({ sill: 0.9, height: 1.5 })
+  })
+
   it('на холсте без помещений проём не ставится', () => {
     const doc = createEmptyProject('p', 'Тест')
     cmd.createRoom(doc, 1, rect(0, 0, 5, 5))
@@ -328,5 +364,17 @@ describe('сериализация', () => {
     const plan = parseProject(raw).floors[1].plan!
     expect(plan.visible).toBe(true)
     expect(plan.name).toBe('План')
+  })
+
+  it('проём из старого проекта без типа и высот читается как дверь 2.1 м', () => {
+    const { doc } = twoRooms()
+    cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 3 }, 0.9, 0.3)!)
+    const raw = JSON.parse(JSON.stringify(doc))
+    for (const d of raw.doors) {
+      delete d.kind
+      delete d.height
+      delete d.sill
+    }
+    expect(parseProject(raw).doors[0]).toMatchObject({ kind: 'door', height: 2.1, sill: 0 })
   })
 })

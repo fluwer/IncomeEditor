@@ -3,7 +3,7 @@
 
 import { onBeforeUnmount, onMounted, reactive, type Ref } from 'vue'
 import * as cmd from '../core/commands'
-import { findDoorPlacement, resizeDoorFromEnd, type DoorPlacement } from '../core/geometry/doors'
+import { findDoorPlacement, minOpeningWidth, resizeDoorFromEnd, type DoorPlacement } from '../core/geometry/doors'
 import { bbox, centroid } from '../core/geometry/polygon'
 import { alignToPoints, snapToGrid } from '../core/geometry/snap'
 import { closestOnSegment, dist, sub } from '../core/geometry/vec'
@@ -326,7 +326,13 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       )
     } else if (hit?.kind === 'door') {
       editor.select({ kind: 'door', id: hit.id })
-      options.push({ label: 'Удалить проём', icon: 'pi pi-trash', danger: true, action: deleteSelection })
+      const isWindow = doc().doors.find((d) => d.id === hit.id)?.kind === 'window'
+      options.push({
+        label: isWindow ? 'Удалить окно' : 'Удалить проём',
+        icon: 'pi pi-trash',
+        danger: true,
+        action: deleteSelection,
+      })
     } else if (hit?.kind === 'pipePoint') {
       project.run((d) => cmd.removePipePoint(d, hit.id, hit.index))
       return
@@ -599,9 +605,11 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
 
   /** поставленный проём: невалидные промежуточные положения пропускаем — дверь стоит в последнем валидном */
   function moveDoor(id: Id, width: number, p: Vec2) {
+    const kind = doc().doors.find((d) => d.id === id)?.kind ?? 'door'
     const pl = findDoorPlacement(doc(), editor.floor, p, width, DOOR_SNAP_PX * px(), {
       autoFit: true,
       ignoreDoorId: id,
+      minWidth: minOpeningWidth(kind),
     })
     if (pl?.valid && pl.b) project.live((d) => cmd.updateDoor(d, id, { a: pl.a, b: pl.b!, width: pl.width }))
   }
@@ -609,7 +617,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
   function resizeDoor(id: Id, end: -1 | 1, p: Vec2) {
     const door = doc().doors.find((d) => d.id === id)
     if (!door) return
-    const r = resizeDoorFromEnd(doc(), door, end, p)
+    const r = resizeDoorFromEnd(doc(), door, end, p, minOpeningWidth(door.kind))
     if (r) project.live((d) => cmd.updateDoor(d, id, { a: { ...door.a, t: r.t }, width: r.width }))
   }
 
@@ -676,7 +684,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     }
     const p = toWorld(e)
     if (placing.kind === 'door') {
-      overlay.door = previewDoor(p, DOOR_SNAP_PX * px())
+      overlay.door = previewDoor(p, DOOR_SNAP_PX * px(), placing.opening)
     } else {
       const sp = snap(p)
       overlay.item = { type: placing.type, p: sp, valid: !!roomAt(doc(), editor.floor, sp) }
@@ -696,7 +704,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     if (placing.kind === 'door') {
       // на стене появляется черновик: его можно подвинуть и подогнать, в документ — по «Применить»
       if (!door) return notify.warning('Проём ставится на стену помещения')
-      startDoorDraft(door)
+      startDoorDraft(door, placing.opening)
     } else if (item) {
       const created = project.run((d) => cmd.placeItem(d, placing.type, floor, item.p))
       if (created) editor.select({ kind: 'item', id: created.id })

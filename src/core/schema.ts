@@ -46,7 +46,11 @@ export const projectSchema = z.object({
     z.object({
       id: z.string(),
       floor: z.number().int(),
+      // тип и высоты проёма появились позже — старые проекты читаются как двери 2.1 м
+      kind: z.enum(['door', 'window']).default('door'),
       width: z.number().positive(),
+      height: z.number().positive().default(2.1),
+      sill: z.number().min(0).default(0),
       a: edgeRef.extend({ t: z.number() }),
       b: edgeRef,
     }),

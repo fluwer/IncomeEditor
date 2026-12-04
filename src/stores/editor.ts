@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
 import type { DoorPlacement } from '../core/geometry/doors'
-import type { Id, Room, Vec2 } from '../core/model'
+import type { Id, OpeningKind, Room, Vec2 } from '../core/model'
 
 export type Tool = 'select' | 'multiselect' | 'move'
 export type Mode = 'idle' | 'drawPolygon' | 'drawRect' | 'editRoom'
@@ -15,7 +15,7 @@ export type Selection =
   | null
 
 /** то, что пользователь тащит из палитры */
-export type Placing = { kind: 'item'; type: string } | { kind: 'door' } | null
+export type Placing = { kind: 'item'; type: string } | { kind: 'door'; opening: OpeningKind } | null
 
 /**
  * Черновик проёма: поставлен на стену, но ещё не применён (не в документе и не в истории).
@@ -23,6 +23,8 @@ export type Placing = { kind: 'item'; type: string } | { kind: 'door' } | null
  */
 export interface DoorDraft {
   floor: number
+  /** дверь или окно */
+  opening: OpeningKind
   width: number
   placement: DoorPlacement
 }

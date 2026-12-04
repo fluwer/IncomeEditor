@@ -8,13 +8,15 @@ import {
   doorsOfRoom,
   doorsOnEdge,
   edgeRefAt,
-  MIN_DOOR_WIDTH,
+  minOpeningWidth,
+  OPENING_DEFAULTS,
   removeBrokenDoors,
   type DoorPlacement,
 } from './geometry/doors'
+import { openingHeightsError } from './geometry/openings'
 import { ensureClockwise, area } from './geometry/polygon'
 import { newId } from './ids'
-import type { Door, Id, Item, Pipe, ProjectDoc, Room, Vec2, WaterKind } from './model'
+import type { Door, Id, Item, OpeningKind, Pipe, ProjectDoc, Room, Vec2, WaterKind } from './model'
 import { autoRoute } from './pipes/routing'
 import {
   findItem,
@@ -186,14 +188,23 @@ export function scaleFloor(doc: ProjectDoc, floor: number, origin: Vec2, fx: num
 
 // ─── Проёмы ────────────────────────────────────────────────────────────────
 
-/** ширина берётся из размещения: findDoorPlacement уже подогнал её под стену */
-export function addDoor(doc: ProjectDoc, floor: number, placement: DoorPlacement): Door {
+/**
+ * Проём (дверь или окно). Ширина берётся из размещения — findDoorPlacement уже подогнал её под стену;
+ * высота и низ — по умолчанию для типа.
+ */
+export function addDoor(doc: ProjectDoc, floor: number, placement: DoorPlacement, kind: OpeningKind = 'door'): Door {
   if (!placement.valid || !placement.b) fail(placement.reason ?? 'Здесь нельзя поставить проём')
-  if (placement.width < MIN_DOOR_WIDTH - 1e-6) fail(minWidthMessage)
+  if (placement.width < minOpeningWidth(kind) - 1e-6) fail(minWidthMessage(kind))
+  const defaults = OPENING_DEFAULTS[kind]
+  const ceiling = doc.floors[floor]?.ceilingHeight ?? 2.5
+  const height = Math.min(defaults.height, ceiling - defaults.sill)
   const door: Door = {
     id: newId(),
     floor,
+    kind,
     width: placement.width,
+    height,
+    sill: defaults.sill,
     a: { ...placement.a },
     b: { ...placement.b! },
   }
@@ -205,7 +216,8 @@ export function deleteDoor(doc: ProjectDoc, doorId: Id): void {
   doc.doors = doc.doors.filter((d) => d.id !== doorId)
 }
 
-const minWidthMessage = `Проём не может быть уже ${Math.round(MIN_DOOR_WIDTH * 100)} см`
+const minWidthMessage = (kind: OpeningKind) =>
+  `${kind === 'window' ? 'Окно' : 'Проём'} не может быть уже ${Math.round(minOpeningWidth(kind) * 100)} см`
 
 export function setDoorWidth(doc: ProjectDoc, doorId: Id, width: number): void {
   updateDoor(doc, doorId, { width })
@@ -222,10 +234,21 @@ export function updateDoor(
 ): void {
   const door = doc.doors.find((d) => d.id === doorId) ?? fail('Проём не найден')
   const next: Door = { ...door, ...patch, a: { ...(patch.a ?? door.a) }, b: { ...(patch.b ?? door.b) } }
-  if (next.width < MIN_DOOR_WIDTH - 1e-6) fail(minWidthMessage)
+  if (next.width < minOpeningWidth(next.kind) - 1e-6) fail(minWidthMessage(next.kind))
   if (!doorGeometry(doc, next)) fail('Проём такой ширины не помещается в стену')
   if (doorOverlapsOthers(doc, next)) fail('Проём пересекается с другим проёмом')
   Object.assign(door, next)
+}
+
+/** Высота проёма и низ от пола (подоконник окна); проём не может уйти выше потолка */
+export function setOpeningHeights(doc: ProjectDoc, doorId: Id, patch: { height?: number; sill?: number }): void {
+  const door = doc.doors.find((d) => d.id === doorId) ?? fail('Проём не найден')
+  const height = patch.height ?? door.height
+  const sill = patch.sill ?? door.sill
+  const error = openingHeightsError(sill, height, doc.floors[door.floor]?.ceilingHeight ?? Infinity)
+  if (error) fail(error)
+  door.height = height
+  door.sill = sill
 }
 
 export { doorsOfRoom }

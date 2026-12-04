@@ -1,4 +1,4 @@
-import type { Door, EdgeRef, ProjectDoc, Room, Vec2 } from '../model'
+import type { Door, EdgeRef, OpeningKind, ProjectDoc, Room, Vec2 } from '../model'
 import { findRoom, roomsOnFloor } from '../queries'
 import { outwardNormal, pointInPolygon } from './polygon'
 import { add, closestOnSegment, cross, dist, dot, lerp, mul, norm, sub } from './vec'
@@ -8,10 +8,17 @@ export const MAX_WALL_THICKNESS = 0.8
 /** насколько проём заходит внутрь комнат, чтобы объединение полигонов склеилось */
 const DOOR_OVERLAP = 0.01
 
-/** минимальная и стандартная ширина проёма, м; шаг подгонки ширины */
-export const MIN_DOOR_WIDTH = 0.6
-export const DEFAULT_DOOR_WIDTH = 0.9
+/** размеры проёмов по умолчанию, м: ширина, высота, низ от пола и минимальная ширина */
+export const OPENING_DEFAULTS: Record<OpeningKind, { width: number; height: number; sill: number; minWidth: number }> = {
+  door: { width: 0.9, height: 2.1, sill: 0, minWidth: 0.6 },
+  window: { width: 1.2, height: 1.4, sill: 0.8, minWidth: 0.4 },
+}
+export const MIN_DOOR_WIDTH = OPENING_DEFAULTS.door.minWidth
+export const DEFAULT_DOOR_WIDTH = OPENING_DEFAULTS.door.width
 export const DOOR_WIDTH_STEP = 0.05
+
+/** минимальная ширина проёма по его типу */
+export const minOpeningWidth = (kind: OpeningKind = 'door'): number => OPENING_DEFAULTS[kind].minWidth
 
 const floorToStep = (w: number) => Math.floor(w / DOOR_WIDTH_STEP + 1e-6) * DOOR_WIDTH_STEP
 
@@ -138,8 +145,10 @@ export interface DoorPlacement {
 export interface PlacementOptions {
   /** не считать эту дверь при проверке пересечений (дверь, которую сейчас двигают) */
   ignoreDoorId?: string
-  /** уменьшить ширину до доступной, если стена короче (не меньше MIN_DOOR_WIDTH) */
+  /** уменьшить ширину до доступной, если стена короче (не меньше minWidth) */
   autoFit?: boolean
+  /** минимальная ширина проёма; по умолчанию — двери */
+  minWidth?: number
 }
 
 /**
@@ -155,6 +164,7 @@ export function findDoorPlacement(
   snapDistance: number,
   opts: PlacementOptions = {},
 ): DoorPlacement | null {
+  const minWidth = opts.minWidth ?? MIN_DOOR_WIDTH
   const all = roomsOnFloor(doc, floor)
   const rooms = all.filter((r) => r.kind === 'room')
   const outline = all.find((r) => r.kind === 'outline')
@@ -236,8 +246,8 @@ export function findDoorPlacement(
         }
         w = floorToStep(hi - lo)
       }
-      if (w < MIN_DOOR_WIDTH - 1e-6) {
-        reason = `Стена короче ${Math.round(MIN_DOOR_WIDTH * 100)} см`
+      if (w < minWidth - 1e-6) {
+        reason = `Стена короче ${Math.round(minWidth * 100)} см`
         continue
       }
       const s = Math.min(hi - w / 2, Math.max(lo + w / 2, sWanted))
@@ -316,6 +326,7 @@ export function resizeDoorFromEnd(
   door: Pick<Door, 'a' | 'b' | 'width'>,
   end: -1 | 1,
   cursor: Vec2,
+  minWidth = MIN_DOOR_WIDTH,
 ): { t: number; width: number } | null {
   const ea = edgePoints(doc, door.a)
   const g = doorGeometry(doc, door, 0)
@@ -325,7 +336,7 @@ export function resizeDoorFromEnd(
   const sCenter = dot(sub(g.centerA, a1), g.along)
   const sFixed = sCenter - (end * door.width) / 2
   const sCursor = Math.min(la, Math.max(0, dot(sub(cursor, a1), g.along)))
-  const width = Math.max(MIN_DOOR_WIDTH, Math.round(Math.abs(sCursor - sFixed) / DOOR_WIDTH_STEP) * DOOR_WIDTH_STEP)
+  const width = Math.max(minWidth, Math.round(Math.abs(sCursor - sFixed) / DOOR_WIDTH_STEP) * DOOR_WIDTH_STEP)
   const s = sFixed + (end * width) / 2
   if (s - width / 2 < -1e-6 || s + width / 2 > la + 1e-6) return null
   const t = s / la

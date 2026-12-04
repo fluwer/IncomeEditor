@@ -28,7 +28,6 @@ function startPlacing(e: PointerEvent, placing: Placing) {
 
 
 const stubs = [
-  { label: 'Окна', icon: 'pi pi-stop' },
   { label: 'Радиатор', icon: 'pi pi-bars' },
   { label: 'Конвектор', icon: 'pi pi-minus' },
 ]
@@ -71,9 +70,13 @@ const stubs = [
 
         <div class="section-label">Элементы</div>
         <div class="tiles">
-          <div class="tile" @pointerdown="startPlacing($event, { kind: 'door' })">
+          <div class="tile" @pointerdown="startPlacing($event, { kind: 'door', opening: 'door' })">
             <span class="tile-mark tile-mark--door" />
             <span>Дверь</span>
+          </div>
+          <div class="tile" @pointerdown="startPlacing($event, { kind: 'door', opening: 'window' })">
+            <span class="tile-mark tile-mark--window" />
+            <span>Окно</span>
           </div>
           <div v-for="s in stubs" :key="s.label" v-tooltip.bottom="'В разработке'" class="tile tile--disabled">
             <span :class="s.icon" class="tile-icon" />
@@ -175,6 +178,18 @@ const stubs = [
   height: 6px;
   margin: 6px 0;
   background: var(--plan-door);
+}
+.tile-mark--window {
+  width: 30px;
+  height: 8px;
+  margin: 5px 0;
+  background: var(--plan-window-fill);
+  border: 1px solid var(--plan-window);
+  border-radius: 2px;
+  background-image: linear-gradient(var(--plan-window), var(--plan-window));
+  background-size: 100% 1px;
+  background-position: center;
+  background-repeat: no-repeat;
 }
 .tile-icon {
   height: 18px;

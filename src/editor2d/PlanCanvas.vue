@@ -6,7 +6,7 @@ import { doorGeometry } from '../core/geometry/doors'
 import { wallPolygons } from '../core/geometry/walls'
 import { centroid, outwardNormal } from '../core/geometry/polygon'
 import { add, dist, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
-import type { Room, Vec2 } from '../core/model'
+import type { OpeningKind, Room, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor, riserPoint } from '../core/pipes/routing'
 import { roomArea } from '../core/queries'
 import { useEditorStore } from '../stores/editor'
@@ -71,9 +71,20 @@ const planHref = computed(() => (plan.value ? project.assets[plan.value.assetId]
 const doors = computed(() =>
   doc.value.doors
     .filter((d) => d.floor === editor.floor)
-    .map((d) => ({ door: d, g: doorGeometry(doc.value, d, 0) }))
+    .map((d) => {
+      const g = doorGeometry(doc.value, d, 0)
+      // у окна — линия стекла по середине толщины стены
+      const glass = g && d.kind === 'window' ? [lerp(g.quad[0], g.quad[3], 0.5), lerp(g.quad[1], g.quad[2], 0.5)] : null
+      return { door: d, g, glass }
+    })
     .filter((x) => x.g),
 )
+
+/** Стены над планом полупрозрачные, при рисовании контуров — почти прозрачные: план должен читаться */
+const wallsOpacity = computed(() => {
+  if (editor.mode === 'drawPolygon' || editor.mode === 'drawRect' || editor.mode === 'editRoom') return 0.12
+  return plan.value ? 0.45 : 1
+})
 
 function isRoomSelected(room: Room): boolean {
   const sel = editor.selection
@@ -143,6 +154,8 @@ interface DoorEdit {
   valid: boolean
   reason?: string
   exterior: boolean
+  /** «120 см, окно», «90 см, входной» */
+  caption: string
 }
 
 const doorEdit = computed<DoorEdit | null>(() => {
@@ -153,7 +166,7 @@ const doorEdit = computed<DoorEdit | null>(() => {
     const centerB = g?.centerB ?? pl.center
     // без парного ребра превью — отрезок на стене; рисуем его тонким прямоугольником
     const quad = g ? g.quad : thinQuad(pl.quad[0], pl.quad[1])
-    return frame(null, pl.center, centerB, pl.along, pl.width, quad, pl.valid, pl.reason, pl.exterior)
+    return frame(null, pl.center, centerB, pl.along, pl.width, quad, pl.valid, pl.reason, pl.exterior, draft.opening)
   }
   const sel = editor.selection
   if (sel?.kind !== 'door') return null
@@ -161,7 +174,7 @@ const doorEdit = computed<DoorEdit | null>(() => {
   const g = door ? doorGeometry(doc.value, door, 0) : null
   if (!door || !g) return null
   const exterior = doc.value.rooms.find((r) => r.id === door.b.roomId)?.kind === 'outline'
-  return frame(door.id, g.centerA, g.centerB, g.along, door.width, g.quad, true, undefined, exterior)
+  return frame(door.id, g.centerA, g.centerB, g.along, door.width, g.quad, true, undefined, exterior, door.kind)
 })
 
 function thinQuad(a: Vec2, b: Vec2): Vec2[] {
@@ -179,6 +192,7 @@ function frame(
   valid: boolean,
   reason: string | undefined,
   exterior: boolean,
+  kind: OpeningKind,
 ): DoorEdit {
   const mid = lerp(centerA, centerB, 0.5)
   const half = mul(along, width / 2)
@@ -190,11 +204,13 @@ function frame(
       { end: -1, p: sub(mid, half) },
       { end: 1, p: add(mid, half) },
     ],
-    label: add(mid, mul(across, 16 * k.value)),
+    // подпись — за стеной, со стороны ребра b: внутри помещения она налезала бы на размер стены
+    label: add(centerB, mul(dist(centerA, centerB) > 1e-6 ? norm(sub(centerB, centerA)) : across, 14 * k.value)),
     width,
     valid,
     reason,
     exterior,
+    caption: `${Math.round(width * 100)} см${kind === 'window' ? ', окно' : exterior ? ', входной' : ''}`,
   }
 }
 
@@ -386,7 +402,7 @@ const cursorClass = computed(() => {
       />
 
       <!-- стены: холст минус помещения и проёмы; клики проходят к холсту под ними -->
-      <path v-if="wallPath" :d="wallPath" class="walls" fill-rule="evenodd" />
+      <path v-if="wallPath" :d="wallPath" class="walls" fill-rule="evenodd" :opacity="wallsOpacity" />
       <text
         v-if="emptyOutline && editor.layers.roomNames"
         :x="emptyOutline.x"
@@ -399,16 +415,27 @@ const cursorClass = computed(() => {
       </text>
 
       <!-- проёмы -->
-      <polygon
-        v-for="{ door, g } in doors"
-        :key="door.id"
-        :points="pts(g!.quad)"
-        class="door"
-        :class="{ selected: editor.selection?.kind === 'door' && editor.selection.id === door.id }"
-        :style="{ cursor: editor.selection?.kind === 'door' && editor.selection.id === door.id ? 'move' : undefined }"
-        data-hit="door"
-        :data-id="door.id"
-      />
+      <g v-for="{ door, g, glass } in doors" :key="door.id">
+        <polygon
+          :points="pts(g!.quad)"
+          class="door"
+          :class="{
+            window: door.kind === 'window',
+            selected: editor.selection?.kind === 'door' && editor.selection.id === door.id,
+          }"
+          :style="{ cursor: editor.selection?.kind === 'door' && editor.selection.id === door.id ? 'move' : undefined }"
+          data-hit="door"
+          :data-id="door.id"
+        />
+        <line
+          v-if="glass"
+          :x1="glass[0].x"
+          :y1="glass[0].y"
+          :x2="glass[1].x"
+          :y2="glass[1].y"
+          class="window-glass"
+        />
+      </g>
 
       <!-- черновик проёма и ручки выделенного проёма -->
       <g v-if="doorEdit" class="door-edit" :class="{ invalid: !doorEdit.valid }">
@@ -440,7 +467,7 @@ const cursorClass = computed(() => {
           dominant-baseline="central"
           class="label door-label"
         >
-          {{ Math.round(doorEdit.width * 100) }} см{{ doorEdit.exterior ? ', входной' : '' }}
+          {{ doorEdit.caption }}
         </text>
       </g>
 
@@ -799,6 +826,16 @@ const cursorClass = computed(() => {
   stroke: var(--plan-door-stroke);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
+}
+.door.window {
+  fill: var(--plan-window-fill);
+  stroke: var(--plan-window);
+}
+.window-glass {
+  stroke: var(--plan-window);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
 }
 .door.selected {
   stroke: var(--accent);

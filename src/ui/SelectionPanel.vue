@@ -7,7 +7,7 @@ import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import Slider from 'primevue/slider'
 import * as cmd from '../core/commands'
-import { edgePoints, isExteriorDoor, MIN_DOOR_WIDTH } from '../core/geometry/doors'
+import { edgePoints, isExteriorDoor, minOpeningWidth } from '../core/geometry/doors'
 import { applyDoorDraft, cancelDoorDraft, setDoorDraftWidth } from '../editor2d/doorDraft'
 import { centroid } from '../core/geometry/polygon'
 import { dist } from '../core/geometry/vec'
@@ -89,24 +89,41 @@ function deleteRoom() {
 }
 
 // ─── Проём ───────────────────────────────────────────────────────────────
-/** проём не может быть шире более короткой из двух стен, в которые он врезан */
-const MIN_CM = Math.round(MIN_DOOR_WIDTH * 100)
+const minCm = (kind: 'door' | 'window') => Math.round(minOpeningWidth(kind) * 100)
 
-function maxWidthCm(refs: (Parameters<typeof edgePoints>[1] | null)[]): number {
+/** проём не может быть шире более короткой из двух стен, в которые он врезан */
+function maxWidthCm(refs: (Parameters<typeof edgePoints>[1] | null)[], minWidthCm: number): number {
   const lengths = refs.map((r) => {
     const e = r ? edgePoints(doc.value, r) : null
     return e ? dist(e[0], e[1]) : Infinity
   })
   const min = Math.min(...lengths)
-  return Number.isFinite(min) ? Math.max(MIN_CM, Math.floor(min * 100)) : 300
+  return Number.isFinite(min) ? Math.max(minWidthCm, Math.floor(min * 100)) : 300
 }
 
-const doorMaxCm = computed(() => (door.value ? maxWidthCm([door.value.a, door.value.b]) : 300))
+const doorMaxCm = computed(() => (door.value ? maxWidthCm([door.value.a, door.value.b], minCm(door.value.kind)) : 300))
 const doorExterior = computed(() => (door.value ? isExteriorDoor(doc.value, door.value) : false))
 
 // черновик проёма: ещё не в документе, применяется кнопкой
 const draft = computed(() => (editor.doorDraft?.floor === editor.floor ? editor.doorDraft : null))
-const draftMaxCm = computed(() => (draft.value ? maxWidthCm([draft.value.placement.a, draft.value.placement.b]) : 300))
+const draftMaxCm = computed(() =>
+  draft.value ? maxWidthCm([draft.value.placement.a, draft.value.placement.b], minCm(draft.value.opening)) : 300,
+)
+
+/** подпись типа проёма: у двери — куда ведёт, у окна — наружу или во внутреннее помещение */
+const openingType = (kind: 'door' | 'window', exterior: boolean) =>
+  kind === 'window' ? (exterior ? 'Наружное' : 'Внутреннее') : exterior ? 'Входной' : 'Межкомнатный'
+
+/** высота потолков этажа проёма, см — предел для высоты и подоконника */
+const ceilingCm = computed(() => Math.round((doc.value.floors[door.value?.floor ?? editor.floor]?.ceilingHeight ?? 2.5) * 100))
+
+function setOpeningHeights(patch: { height?: number | null; sill?: number | null }) {
+  const d0 = door.value
+  if (!d0) return
+  const height = patch.height != null ? patch.height / 100 : undefined
+  const sill = patch.sill != null ? patch.sill / 100 : undefined
+  project.run((d) => cmd.setOpeningHeights(d, d0.id, { height, sill }))
+}
 
 function setDraftWidth(cm: number | null) {
   if (cm) setDoorDraftWidth(cm / 100)
@@ -149,13 +166,13 @@ function deletePlan() {
 
 <template>
   <section v-if="draft" class="panel">
-    <div class="panel-title">Новый проём</div>
+    <div class="panel-title">{{ draft.opening === 'window' ? 'Новое окно' : 'Новый проём' }}</div>
     <div class="field">
       <label for="draft-width">Ширина, см</label>
       <InputNumber
         input-id="draft-width"
         :model-value="Math.round(draft.width * 100)"
-        :min="MIN_CM"
+        :min="minCm(draft.opening)"
         :max="draftMaxCm"
         :step="5"
         show-buttons
@@ -165,7 +182,7 @@ function deletePlan() {
     </div>
     <div v-if="draft.placement.valid" class="field">
       <span>Тип</span>
-      <span>{{ draft.placement.exterior ? 'Входной' : 'Межкомнатный' }}</span>
+      <span>{{ openingType(draft.opening, draft.placement.exterior) }}</span>
     </div>
     <div v-else class="draft-error">{{ draft.placement.reason }}</div>
     <span class="hint-text">Тяните проём на плане вдоль стены или на другую стену, за края — ширина.</span>
@@ -235,13 +252,13 @@ function deletePlan() {
   </section>
 
   <section v-else-if="door" class="panel">
-    <div class="panel-title">Дверной проём</div>
+    <div class="panel-title">{{ door.kind === 'window' ? 'Окно' : 'Дверной проём' }}</div>
     <div class="field">
       <label for="door-width">Ширина, см</label>
       <InputNumber
         input-id="door-width"
         :model-value="Math.round(door.width * 100)"
-        :min="MIN_CM"
+        :min="minCm(door.kind)"
         :max="doorMaxCm"
         :step="5"
         show-buttons
@@ -250,12 +267,45 @@ function deletePlan() {
       />
     </div>
     <div class="field">
+      <label for="door-height">Высота, см</label>
+      <InputNumber
+        input-id="door-height"
+        :model-value="Math.round(door.height * 100)"
+        :min="30"
+        :max="ceilingCm - Math.round(door.sill * 100)"
+        :step="5"
+        show-buttons
+        size="small"
+        @update:model-value="(v: number | null) => setOpeningHeights({ height: v })"
+      />
+    </div>
+    <div v-if="door.kind === 'window'" class="field">
+      <label for="door-sill">Подоконник, см</label>
+      <InputNumber
+        input-id="door-sill"
+        :model-value="Math.round(door.sill * 100)"
+        :min="0"
+        :max="ceilingCm - Math.round(door.height * 100)"
+        :step="5"
+        show-buttons
+        size="small"
+        @update:model-value="(v: number | null) => setOpeningHeights({ sill: v })"
+      />
+    </div>
+    <div class="field">
       <span>Тип</span>
-      <span>{{ doorExterior ? 'Входной' : 'Межкомнатный' }}</span>
+      <span>{{ openingType(door.kind, doorExterior) }}</span>
     </div>
     <span class="hint-text">Тяните проём на плане вдоль стены или на другую стену, за края — ширина.</span>
     <div class="buttons">
-      <Button label="Удалить проём" icon="pi pi-trash" severity="danger" text size="small" @click="deleteDoor" />
+      <Button
+        :label="door.kind === 'window' ? 'Удалить окно' : 'Удалить проём'"
+        icon="pi pi-trash"
+        severity="danger"
+        text
+        size="small"
+        @click="deleteDoor"
+      />
     </div>
   </section>
 
