@@ -7,6 +7,7 @@ import { catalogEntry, MODEL_ROTATION, WATER_KIND_COLOR } from '../core/catalog'
 import { bbox } from '../core/geometry/polygon'
 import { doorGeometry, edgeIndex } from '../core/geometry/doors'
 import { openingBands } from '../core/geometry/openings'
+import { offsetPolyline } from '../core/geometry/polyline'
 import { add, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
 import { cutawayWalls, farOutlineEdges, wallPolygons, type PolygonWithHoles } from '../core/geometry/walls'
 import type { Door, Item, ProjectDoc, Vec2 } from '../core/model'
@@ -276,12 +277,13 @@ export class Scene3D {
       const runFloor = pipeRunFloor(doc, pipe)
       if (!ends || runFloor === null || !visible.has(ends.from.floor) || !visible.has(ends.to.floor)) continue
       const runY = floorElevation(doc, runFloor) + SLAB + 0.03
-      const path = pipePath(doc, pipe)
+      // трубы одного прибора идут рядком: параллельный сдвиг трассы, на поворотах вложены друг в друга
       const offset = { cold: -0.04, hot: 0, recirc: 0.04 }[pipe.kind]
+      const path = offsetPolyline(pipePath(doc, pipe), offset)
       const pts: THREE.Vector3[] = []
       const fromY = floorElevation(doc, ends.from.floor) + ends.from.heightCm / 100
       const toY = floorElevation(doc, ends.to.floor) + ends.to.heightCm / 100
-      const at = (p: Vec2, y: number) => new THREE.Vector3(p.x + offset, y, p.y + offset)
+      const at = (p: Vec2, y: number) => new THREE.Vector3(p.x, y, p.y)
       pts.push(at(path[0], fromY), at(path[0], runY))
       for (const p of path.slice(1, -1)) pts.push(at(p, runY))
       pts.push(at(path[path.length - 1], runY), at(path[path.length - 1], toY))
@@ -295,6 +297,12 @@ export class Scene3D {
         cyl.position.copy(a).add(b).multiplyScalar(0.5)
         cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize())
         this.content.add(cyl)
+      }
+      // колена на изгибах: закрывают стык двух цилиндров
+      for (let i = 1; i < pts.length - 1; i++) {
+        const elbow = new THREE.Mesh(new THREE.SphereGeometry(PIPE_RADIUS, 10, 8), mat)
+        elbow.position.copy(pts[i])
+        this.content.add(elbow)
       }
     }
   }

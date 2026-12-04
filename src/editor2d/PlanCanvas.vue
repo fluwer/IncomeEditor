@@ -13,7 +13,7 @@ import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { useCanvasController } from './controller'
 import { applyDoorDraft, cancelDoorDraft } from './doorDraft'
-import { pipeDrawOffset } from './pipeOffset'
+import { drawnPipePath } from './pipeOffset'
 import { tokenVar } from '../ui/tokens'
 
 const editor = useEditorStore()
@@ -233,8 +233,7 @@ const pipes = computed(() => {
     const touches = ends.from.floor === editor.floor || ends.to.floor === editor.floor
     if (runFloor !== editor.floor && !touches) continue
     // параллельные трубы разных типов рисуем рядом
-    const o = pipeDrawOffset(pipe.kind, k.value)
-    const path = pipePath(doc.value, pipe).map((p) => ({ x: p.x + o, y: p.y + o }))
+    const path = drawnPipePath(pipePath(doc.value, pipe), pipe.kind, k.value)
     const editing = editor.pipeEditItemId === pipe.from || editor.pipeEditItemId === pipe.to
     out.push({
       pipe,
@@ -243,7 +242,8 @@ const pipes = computed(() => {
       faded: runFloor !== editor.floor,
       riser: riserPoint(doc.value, pipe),
       editing,
-      points: editing ? pipe.points.map((p) => ({ x: p.x + o, y: p.y + o })) : [],
+      // ручки — на нарисованной линии: вершины трассы без концов пути (приборов)
+      points: editing ? path.slice(1, -1) : [],
     })
   }
   return out

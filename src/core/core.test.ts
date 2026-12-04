@@ -9,8 +9,10 @@ import {
   resizeDoorFromEnd,
 } from './geometry/doors'
 import { openingBands } from './geometry/openings'
+import { offsetPolyline } from './geometry/polyline'
 import { area, centroid, ensureClockwise, isClockwise, outwardNormal, pointInPolygon } from './geometry/polygon'
 import { alignToPoints, snapToGrid } from './geometry/snap'
+import { closestOnSegment, cross, dot, sub } from './geometry/vec'
 import { cutawayWalls, wallPolygons } from './geometry/walls'
 import { createEmptyProject, type Vec2 } from './model'
 import { autoRoute, pipeLength } from './pipes/routing'
@@ -396,5 +398,56 @@ describe('сериализация', () => {
       delete d.sill
     }
     expect(parseProject(raw).doors[0]).toMatchObject({ kind: 'door', height: 2.1, sill: 0 })
+  })
+})
+
+describe('сдвиг ломаной труб', () => {
+  /** расстояние от точки до ломаной */
+  const distTo = (p: Vec2, path: Vec2[]) =>
+    Math.min(...path.slice(1).map((b, i) => closestOnSegment(p, path[i], b).dist))
+  /** пересекаются ли отрезки ab и cd (строго) */
+  const crosses = (a: Vec2, b: Vec2, c: Vec2, d: Vec2) => {
+    const s1 = cross(sub(b, a), sub(c, a))
+    const s2 = cross(sub(b, a), sub(d, a))
+    const s3 = cross(sub(d, c), sub(a, c))
+    const s4 = cross(sub(d, c), sub(b, c))
+    return s1 * s2 < -1e-12 && s3 * s4 < -1e-12
+  }
+  const anyCross = (p: Vec2[], q: Vec2[]) =>
+    p.slice(1).some((b, i) => q.slice(1).some((d, j) => crosses(p[i], b, q[j], d)))
+
+  it('прямая сдвигается по нормали', () => {
+    const r = offsetPolyline([{ x: 0, y: 0 }, { x: 2, y: 0 }], 0.04)
+    expect(r[0].x).toBeCloseTo(0)
+    expect(r[1].x).toBeCloseTo(2)
+    expect(Math.abs(r[0].y)).toBeCloseTo(0.04)
+    expect(r[0].y).toBeCloseTo(r[1].y)
+  })
+
+  it('на повороте в любую сторону трубы вложены и не пересекаются', () => {
+    const d = 0.04
+    for (const turn of [1, -1]) {
+      const path = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: turn }]
+      const plus = offsetPolyline(path, d)
+      const minus = offsetPolyline(path, -d)
+      // середины сдвинутых участков — ровно на d от исходной трассы
+      for (const q of [plus, minus]) {
+        for (let i = 1; i < q.length; i++) {
+          const mid = { x: (q[i - 1].x + q[i].x) / 2, y: (q[i - 1].y + q[i].y) / 2 }
+          expect(distTo(mid, path)).toBeCloseTo(d)
+        }
+      }
+      expect(anyCross(plus, minus)).toBe(false)
+      expect(anyCross(plus, path)).toBe(false)
+      // углы сдвинуты от исходного в противоположные стороны
+      expect(dot(sub(plus[1], path[1]), sub(minus[1], path[1]))).toBeLessThan(0)
+    }
+  })
+
+  it('дубли точек и разворот не дают NaN', () => {
+    const path = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 0 }]
+    const r = offsetPolyline(path, 0.04)
+    expect(r).toHaveLength(4)
+    for (const p of r) expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true)
   })
 })

@@ -23,7 +23,7 @@ import {
   resizeDoorDraft,
   startDoorDraft,
 } from './doorDraft'
-import { unshiftPipePoint } from './pipeOffset'
+import { unshiftPipeInsert, unshiftPipeVertex } from './pipeOffset'
 
 /** порог выравнивания вершин по осям, px */
 const ALIGN_PX = 8
@@ -410,8 +410,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       case 'pipe': {
         const pipe = findPipe(doc(), hit.id)!
         if (editor.pipeEditItemId && (pipe.from === editor.pipeEditItemId || pipe.to === editor.pipeEditItemId)) {
-          const at = unshiftPipePoint(pipe.kind, p, px())
-          const index = insertIndex(pathOf(hit.id), at)
+          const { index, point: at } = unshiftPipeInsert(pathOf(hit.id), pipe.kind, p, px())
           project.begin()
           project.live((d) => cmd.insertPipePoint(d, hit.id, index, snap(at)))
           drag = { kind: 'pipePoint', id: hit.id, index }
@@ -528,20 +527,6 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     return pipe ? pipePath(doc(), pipe) : []
   }
 
-  /** индекс вставки новой точки трассы — по ближайшему сегменту */
-  function insertIndex(path: Vec2[], p: Vec2): number {
-    let best = 0
-    let bestDist = Infinity
-    for (let i = 1; i < path.length; i++) {
-      const d = closestOnSegment(p, path[i - 1], path[i]).dist
-      if (d < bestDist) {
-        bestDist = d
-        best = i - 1
-      }
-    }
-    return best
-  }
-
   function onPointerMove(e: PointerEvent) {
     const p = toWorld(e)
     overlay.cursor = editor.mode === 'drawPolygon' ? snap(p) : p
@@ -585,7 +570,9 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       case 'pipePoint':
         project.live((doc) => {
           const pipe = findPipe(doc, d.id)
-          if (pipe) cmd.movePipePoint(doc, d.id, d.index, snap(unshiftPipePoint(pipe.kind, p, px())))
+          // вершина трассы index — это вершина index + 1 пути (концы пути — приборы)
+          const at = pipe && unshiftPipeVertex(pipePath(doc, pipe), d.index + 1, pipe.kind, p, px())
+          if (at) cmd.movePipePoint(doc, d.id, d.index, snap(at))
         })
         return
       case 'marquee':
