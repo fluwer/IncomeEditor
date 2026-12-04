@@ -7,12 +7,11 @@ import { localRepository } from '../api/localRepository'
 import { askConfirm } from '../composables/useAsk'
 import CountBadge from './CountBadge.vue'
 
-const emit = defineEmits<{ open: [id: string]; create: [name: string]; import: [] }>()
+const emit = defineEmits<{ open: [id: string]; create: [name: string] }>()
 
 const logo = `${import.meta.env.BASE_URL}brand/logo.svg`
 const projects = ref<ProjectSummary[]>([])
 const name = ref('')
-const key = ref('')
 
 async function refresh() {
   projects.value = await localRepository.list()
@@ -59,33 +58,13 @@ const fmt = (iso: string) => new Date(iso).toLocaleString('ru-RU')
       </div>
 
       <div class="kit-field">
-        <label class="kit-label" for="project-key">Ключ проекта</label>
-        <div class="row">
-          <InputText
-            id="project-key"
-            v-model="key"
-            placeholder="project_id"
-            fluid
-            @keydown.enter="key && emit('open', key)"
-          />
-          <Button label="Открыть" severity="secondary" :disabled="!key" @click="emit('open', key)" />
-        </div>
-      </div>
-
-      <div class="kit-field">
-        <div class="list-head">
-          <span class="list-title">Мои проекты <CountBadge v-if="projects.length" :value="projects.length" /></span>
-          <Button label="Импорт из файла" icon="pi pi-upload" severity="secondary" text size="small" @click="emit('import')" />
-        </div>
+        <span class="list-title">Мои проекты <CountBadge v-if="projects.length" :value="projects.length" /></span>
         <div v-if="!projects.length" class="empty">Пока нет сохранённых проектов</div>
         <div v-else class="list v2-nested">
           <div v-for="p in projects" :key="p.id" class="project" @click="emit('open', p.id)">
             <div class="project-text">
               <span class="project-name">{{ p.name }}</span>
-              <span class="facts">
-                <span>{{ fmt(p.updatedAt) }}</span>
-                <span>{{ p.id }}</span>
-              </span>
+              <span class="facts">{{ fmt(p.updatedAt) }}</span>
             </div>
             <Button
               v-tooltip.left="'Удалить проект'"
@@ -151,11 +130,6 @@ const fmt = (iso: string) => new Date(iso).toLocaleString('ru-RU')
   display: flex;
   gap: 8px;
 }
-.list-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
 .list-title {
   display: flex;
   align-items: center;
@@ -201,9 +175,6 @@ const fmt = (iso: string) => new Date(iso).toLocaleString('ru-RU')
   white-space: nowrap;
 }
 .facts {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 12px;
   font-size: var(--font-size-xs);
   color: var(--text-muted);
 }

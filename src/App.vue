@@ -148,7 +148,7 @@ onMounted(() => {
 
 <template>
   <div class="app">
-    <StartScreen v-if="!opened" @open="openProject" @create="createProject" @import="importProject" />
+    <StartScreen v-if="!opened" @open="openProject" @create="createProject" />
     <template v-else>
       <TopBar @menu="onMenu" />
       <div class="editor-body">
