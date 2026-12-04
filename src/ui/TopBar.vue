@@ -118,6 +118,7 @@ function toggleFullscreen() {
           <label class="check"><Checkbox v-model="editor.layers.pipes" binary />Трубы</label>
           <label class="check"><Checkbox v-model="editor.layers.plans" binary />Планы</label>
           <label class="check"><Checkbox v-model="editor.seeOnlyCurrentFloor" binary />В 3D только текущий этаж</label>
+          <label class="check"><Checkbox v-model="editor.wallCutaway" binary />Высота стен с обрезкой</label>
           <label class="check"><Checkbox v-model="editor.snap.enabled" binary />Привязка к сетке 5 см</label>
         </div>
       </Popover>

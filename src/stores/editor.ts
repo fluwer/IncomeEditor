@@ -52,6 +52,8 @@ export const useEditorStore = defineStore('editor', () => {
   /** roomNames — названия и площади помещений (и подписи приборов), roomSizes — длины стен */
   const layers = reactive({ roomNames: true, roomSizes: true, pipes: true, plans: true })
   const seeOnlyCurrentFloor = ref(true)
+  /** 3D: высокие только дальние наружные стены, остальные срезаны — видно трубы и приборы */
+  const wallCutaway = ref(false)
   const snap = reactive({ enabled: true, step: 0.05 })
   /** 2D-камера: центр в метрах и масштаб в пикселях на метр */
   const camera = reactive({ x: 0, y: 0, zoom: 60 })
@@ -118,6 +120,7 @@ export const useEditorStore = defineStore('editor', () => {
     doorDraft,
     layers,
     seeOnlyCurrentFloor,
+    wallCutaway,
     snap,
     camera,
     select,

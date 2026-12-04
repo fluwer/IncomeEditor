@@ -5,25 +5,36 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { catalogEntry, MODEL_ROTATION, WATER_KIND_COLOR } from '../core/catalog'
 import { bbox } from '../core/geometry/polygon'
-import { doorGeometry } from '../core/geometry/doors'
+import { doorGeometry, edgeIndex } from '../core/geometry/doors'
 import { openingBands } from '../core/geometry/openings'
 import { add, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
-import { wallPolygons } from '../core/geometry/walls'
-import type { Item, ProjectDoc, Vec2 } from '../core/model'
+import { cutawayWalls, farOutlineEdges, wallPolygons, type PolygonWithHoles } from '../core/geometry/walls'
+import type { Door, Item, ProjectDoc, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor } from '../core/pipes/routing'
-import { floorElevation, roomsOnFloor } from '../core/queries'
+import { floorElevation, outlineOf, roomsOnFloor } from '../core/queries'
 import { readToken } from '../ui/tokens'
 import { fitScale, loadModel } from './models'
 
 export interface BuildOptions {
   floor: number
   onlyCurrentFloor: boolean
+  /** «Высота стен с обрезкой»: высокие только дальние от камеры наружные стены */
+  cutaway: boolean
 }
 
 /** цвет из токена style.css (материалам three.js var() недоступен) */
 const tokenColor = (name: string) => new THREE.Color(readToken(name))
 const PIPE_RADIUS = 0.02
 const SLAB = 0.02
+/** высота обрезанных стен в режиме «Высота стен с обрезкой», м */
+const CUTAWAY_HEIGHT = 0.3
+
+/** стены этажа — своя группа, чтобы при повороте камеры пересобирать только их */
+interface FloorWalls {
+  floor: number
+  height: number
+  group: THREE.Group
+}
 
 export class Scene3D {
   private renderer: THREE.WebGLRenderer
@@ -35,6 +46,12 @@ export class Scene3D {
   private ro: ResizeObserver
   private buildToken = 0
   private framed = false
+  private doc: ProjectDoc | null = null
+  private cutaway = false
+  private floorWalls: FloorWalls[] = []
+  /** набор дальних рёбер, по которому построены стены; меняется — стены пересобираются */
+  private cutawaySig = ''
+  private viewChanged = false
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
@@ -50,6 +67,7 @@ export class Scene3D {
     // колесо приближает к точке под курсором, а не к центру сцены
     this.controls.zoomToCursor = true
     this.controls.maxPolarAngle = Math.PI / 2 - 0.02
+    this.controls.addEventListener('change', () => (this.viewChanged = true))
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.6))
     const sun = new THREE.DirectionalLight(0xffffff, 1.6)
@@ -68,6 +86,10 @@ export class Scene3D {
     this.resize()
     const loop = () => {
       this.controls.update()
+      if (this.viewChanged) {
+        this.viewChanged = false
+        this.updateCutaway()
+      }
       this.renderer.render(this.scene, this.camera)
       this.raf = requestAnimationFrame(loop)
     }
@@ -86,6 +108,9 @@ export class Scene3D {
     const token = ++this.buildToken
     disposeTree(this.content)
     this.content.clear()
+    this.doc = doc
+    this.cutaway = opts.cutaway
+    this.floorWalls = []
 
     const floors = doc.floors
       .map((f) => f.index)
@@ -103,6 +128,7 @@ export class Scene3D {
     this.buildPipes(doc, floors)
 
     if (!this.framed) this.frame(doc, opts.floor)
+    for (const w of this.floorWalls) this.buildWalls(doc, w)
   }
 
   private buildFloor(doc: ProjectDoc, floor: number, height: number, group: THREE.Group) {
@@ -126,13 +152,61 @@ export class Scene3D {
     }
     // пока на этаже нет помещений, холст — только контур: без комнат стены были бы сплошным блоком
     if (!rooms.some((r) => r.kind === 'room')) return
-    // стены: холст минус комнаты и проёмы, выдавленные на высоту этажа
+    const walls = new THREE.Group()
+    group.add(walls)
+    this.floorWalls.push({ floor, height, group: walls })
+  }
+
+  /** горизонтальное направление взгляда камеры в координатах плана */
+  private viewDir(): Vec2 {
+    const d = this.controls.target.clone().sub(this.camera.position)
+    return { x: d.x, y: d.z }
+  }
+
+  private farSignature(): string {
+    if (!this.doc) return ''
+    const dir = this.viewDir()
+    return this.floorWalls.map((w) => [...farOutlineEdges(this.doc!, w.floor, dir)].join(',')).join('|')
+  }
+
+  /** камера повернулась: стены пересобираются, только если сменился набор дальних стен */
+  private updateCutaway() {
+    if (!this.cutaway || !this.doc) return
+    const sig = this.farSignature()
+    if (sig === this.cutawaySig) return
+    this.cutawaySig = sig
+    for (const w of this.floorWalls) this.buildWalls(this.doc, w)
+  }
+
+  /** стены: холст минус комнаты и проёмы, выдавленные на высоту этажа (или срезанные) */
+  private buildWalls(doc: ProjectDoc, { floor, height, group }: FloorWalls) {
+    disposeTree(group)
+    group.clear()
     const wallMat = new THREE.MeshStandardMaterial({ color: tokenColor('--scene-wall'), roughness: 0.85 })
     const edgeMat = new THREE.LineBasicMaterial({ color: tokenColor('--scene-edge') })
-    for (const poly of wallPolygons(doc, floor)) {
-      const s = shape(poly[0])
-      for (const hole of poly.slice(1)) s.holes.push(new THREE.Path(hole.map(toShapePoint)))
-      addPrism(group, s, 0, height, wallMat, edgeMat)
+    const extrude = (polys: PolygonWithHoles[], to: number) => {
+      for (const poly of polys) {
+        const s = shape(poly[0])
+        for (const hole of poly.slice(1)) s.holes.push(new THREE.Path(hole.map(toShapePoint)))
+        addPrism(group, s, 0, to, wallMat, edgeMat)
+      }
+    }
+    let farEdges: Set<number> | null = null
+    if (this.cutaway) {
+      const cut = cutawayWalls(doc, floor, this.viewDir())
+      extrude(cut.full, height)
+      extrude(cut.low, CUTAWAY_HEIGHT)
+      farEdges = cut.farEdges
+    } else {
+      extrude(wallPolygons(doc, floor), height)
+    }
+    const outline = outlineOf(doc, floor)
+    /** проём в дальней наружной стене — остаётся целиком; остальные срезаются вместе со стеной */
+    const isFull = (door: Door) => {
+      if (!farEdges) return true
+      if (!outline || door.b.roomId !== outline.id) return false
+      const i = edgeIndex(outline, door.b.v1, door.b.v2)
+      return farEdges.has(i >= 0 ? i : edgeIndex(outline, door.b.v2, door.b.v1))
     }
     // проёмы вырезаны на всю высоту — возвращаем перемычку над ними и подоконную часть окон
     const glassMat = new THREE.MeshStandardMaterial({
@@ -147,11 +221,12 @@ export class Scene3D {
       if (door.floor !== floor) continue
       const g = doorGeometry(doc, door, 0)
       if (!g) continue
-      const bands = openingBands(door, height)
-      for (const band of [bands.below, bands.above]) {
+      const full = isFull(door)
+      const bands = openingBands(door, full ? height : CUTAWAY_HEIGHT)
+      for (const band of [bands.below, full ? bands.above : null]) {
         if (band) addPrism(group, shape(g.quad), band[0], band[1], wallMat, edgeMat)
       }
-      if (door.kind === 'window') {
+      if (door.kind === 'window' && full) {
         // стекло — тонкая пластина по середине толщины стены
         const m0 = lerp(g.quad[0], g.quad[3], 0.5)
         const m1 = lerp(g.quad[1], g.quad[2], 0.5)

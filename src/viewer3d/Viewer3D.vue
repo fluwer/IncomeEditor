@@ -13,7 +13,11 @@ let pending = 0
 function rebuild() {
   cancelAnimationFrame(pending)
   pending = requestAnimationFrame(() =>
-    scene?.build(project.doc, { floor: editor.floor, onlyCurrentFloor: editor.seeOnlyCurrentFloor }),
+    scene?.build(project.doc, {
+      floor: editor.floor,
+      onlyCurrentFloor: editor.seeOnlyCurrentFloor,
+      cutaway: editor.wallCutaway,
+    }),
   )
 }
 
@@ -28,7 +32,7 @@ onBeforeUnmount(() => {
 })
 
 watch(() => project.doc, rebuild, { deep: true })
-watch(() => [editor.floor, editor.seeOnlyCurrentFloor], rebuild)
+watch(() => [editor.floor, editor.seeOnlyCurrentFloor, editor.wallCutaway], rebuild)
 watch(
   () => editor.floor,
   (f) => scene?.frame(project.doc, f),

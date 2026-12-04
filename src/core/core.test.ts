@@ -9,9 +9,9 @@ import {
   resizeDoorFromEnd,
 } from './geometry/doors'
 import { openingBands } from './geometry/openings'
-import { area, centroid, ensureClockwise, isClockwise, outwardNormal } from './geometry/polygon'
+import { area, centroid, ensureClockwise, isClockwise, outwardNormal, pointInPolygon } from './geometry/polygon'
 import { alignToPoints, snapToGrid } from './geometry/snap'
-import { wallPolygons } from './geometry/walls'
+import { cutawayWalls, wallPolygons } from './geometry/walls'
 import { createEmptyProject, type Vec2 } from './model'
 import { autoRoute, pipeLength } from './pipes/routing'
 import { floorArea, outgoingPipe } from './queries'
@@ -259,6 +259,26 @@ describe('проёмы', () => {
     cmd.moveRooms(doc, [b.id], { x: 2, y: 0 })
     expect(cmd.finalizeGeometry(doc, [a.id, b.id])).toBe(1)
     expect(doc.doors).toHaveLength(0)
+  })
+
+  it('срез стен: дальние наружные стены целиком, остальное — низкое', () => {
+    const { doc } = twoRooms()
+    const polyArea = (polys: Vec2[][][]) => polys.reduce((s, p) => s + area(p[0]) - p.slice(1).reduce((h, r) => h + area(r), 0), 0)
+    const inside = (polys: Vec2[][][], p: Vec2) =>
+      polys.some((poly) => pointInPolygon(p, poly[0]) && !poly.slice(1).some((h) => pointInPolygon(p, h)))
+
+    // камера снизу слева смотрит вверх-вправо: дальние — верхняя (0) и правая (1) стены холста
+    const cut = cutawayWalls(doc, 1, { x: 1, y: -1 })
+    expect([...cut.farEdges].sort()).toEqual([0, 1])
+    expect(polyArea(cut.full) + polyArea(cut.low)).toBeCloseTo(polyArea(wallPolygons(doc, 1)), 6)
+    expect(inside(cut.full, { x: 3, y: -0.05 })).toBe(true) // верхняя наружная стена
+    expect(inside(cut.low, { x: 3, y: 6.05 })).toBe(true) // нижняя — ближняя к камере
+    // перегородка между помещениями низкая, у верхней стены — только её торец в толщине наружной стены
+    expect(inside(cut.low, { x: 5, y: 3 })).toBe(true)
+    expect(inside(cut.full, { x: 5, y: 3 })).toBe(false)
+
+    const opposite = cutawayWalls(doc, 1, { x: -1, y: 1 })
+    expect([...opposite.farEdges].sort()).toEqual([2, 3])
   })
 
   it('стены: холст минус комнаты; проём соединяет вырезы', () => {
