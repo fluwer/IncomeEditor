@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import Checkbox from 'primevue/checkbox'
-import Menu from 'primevue/menu'
 import Popover from 'primevue/popover'
 import SelectButton from 'primevue/selectbutton'
 import { useEditorStore } from '../stores/editor'
@@ -20,14 +19,6 @@ const logo = `${import.meta.env.BASE_URL}brand/logo.svg`
 const viewOptions = [
   { label: '2D план', value: '2d' },
   { label: '3D', value: '3d' },
-]
-
-const projectMenu = ref<InstanceType<typeof Menu> | null>(null)
-const projectMenuItems = [
-  { label: 'Мои проекты', icon: 'pi pi-folder', command: () => emit('menu', 'projects') },
-  { separator: true },
-  { label: 'Экспорт в файл', icon: 'pi pi-download', command: () => emit('menu', 'export') },
-  { label: 'Импорт из файла', icon: 'pi pi-upload', command: () => emit('menu', 'import') },
 ]
 
 const displayPopover = ref<InstanceType<typeof Popover> | null>(null)
@@ -132,16 +123,6 @@ function toggleFullscreen() {
       >
         <span class="pi pi-window-maximize" />
       </button>
-      <button
-        type="button"
-        class="icon-btn"
-        aria-label="Меню проекта"
-        aria-haspopup="true"
-        @click="projectMenu?.toggle($event)"
-      >
-        <span class="pi pi-ellipsis-v" />
-      </button>
-      <Menu ref="projectMenu" :model="projectMenuItems" popup />
     </div>
   </header>
 </template>

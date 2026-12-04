@@ -6,7 +6,7 @@ import { clearDraft, stashDraft, takeDraft } from './api/draftBuffer'
 import { localRepository } from './api/localRepository'
 import { newId } from './core/ids'
 import { createEmptyProject } from './core/model'
-import { parseProjectFile, type ProjectFile } from './core/schema'
+import type { ProjectFile } from './core/schema'
 import PlanCanvas from './editor2d/PlanCanvas.vue'
 import { useEditorStore } from './stores/editor'
 import { useProjectStore } from './stores/project'
@@ -15,7 +15,6 @@ import FloorPanel from './ui/FloorPanel.vue'
 import { bindToast, notify } from './ui/notify'
 import Overlays from './ui/Overlays.vue'
 import Palette from './ui/Palette.vue'
-import { pickFile } from './ui/planImport'
 import SelectionPanel from './ui/SelectionPanel.vue'
 import StartScreen from './ui/StartScreen.vue'
 import StatusBar from './ui/StatusBar.vue'
@@ -70,28 +69,6 @@ async function createProject(name: string, id = newId()) {
   openFile(file)
 }
 
-async function importProject() {
-  const f = await pickFile('.json,application/json')
-  if (!f) return
-  try {
-    const file = parseProjectFile(JSON.parse(await f.text()))
-    await localRepository.save(file)
-    openFile(file)
-    notify.success('Проект импортирован')
-  } catch {
-    notify.error('Файл не похож на проект редактора')
-  }
-}
-
-function exportProject() {
-  const blob = new Blob([JSON.stringify(toFile())], { type: 'application/json' })
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = `${project.doc.name || 'project'}.json`
-  a.click()
-  URL.revokeObjectURL(a.href)
-}
-
 function setUrlProject(id: string | null) {
   const url = new URL(location.href)
   if (id) url.searchParams.set('project_id', id)
@@ -104,8 +81,7 @@ async function onMenu(key: string) {
     await save()
     opened.value = false
     setUrlProject(null)
-  } else if (key === 'export') exportProject()
-  else if (key === 'import') await importProject()
+  }
 }
 
 // автосохранение
