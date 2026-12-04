@@ -6,6 +6,7 @@ import {
   findDoorPlacement,
   isExteriorDoor,
   OPENING_DEFAULTS,
+  openingClearances,
   resizeDoorFromEnd,
 } from './geometry/doors'
 import { openingBands } from './geometry/openings'
@@ -449,5 +450,40 @@ describe('сдвиг ломаной труб', () => {
     const r = offsetPolyline(path, 0.04)
     expect(r).toHaveLength(4)
     for (const p of r) expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true)
+  })
+})
+
+describe('расстояния от проёма до концов стены', () => {
+  const lengths = (cs: { length: number }[]) => cs.map((c) => +c.length.toFixed(3)).sort((x, y) => x - y)
+
+  it('дверь в перегородке: по обе стороны стены до углов', () => {
+    const { doc } = twoRooms()
+    const door = cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 2 }, 0.9, 0.3)!)
+    const cs = openingClearances(doc, door, door.id)
+    expect(lengths(cs)).toEqual([1.55, 1.55, 3.55, 3.55])
+    // подписи по разные стороны перегородки
+    expect(cs.some((c) => c.side.x < -0.9)).toBe(true)
+    expect(cs.some((c) => c.side.x > 0.9)).toBe(true)
+  })
+
+  it('соседний проём на той же стене ближе угла', () => {
+    const { doc } = twoRooms()
+    const first = cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 2 }, 0.9, 0.3)!)
+    cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 4.5 }, 0.9, 0.3)!)
+    expect(lengths(openingClearances(doc, first, first.id))).toEqual([1.55, 1.55, 1.6, 1.6])
+  })
+
+  it('проём вплотную к углу: с этой стороны размера нет', () => {
+    const { doc } = twoRooms()
+    const door = cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 0.45 }, 0.9, 0.3)!)
+    expect(lengths(openingClearances(doc, door, door.id))).toEqual([5.1, 5.1])
+  })
+
+  it('входная дверь: размеры и по ребру холста', () => {
+    const { doc } = twoRooms()
+    const door = cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 0.02, y: 3 }, 0.9, 0.3)!)
+    expect(isExteriorDoor(doc, door)).toBe(true)
+    // ребро помещения 6 м: 2.55 + 0.9 + 2.55; ребро холста 6.2 м: 2.65 + 0.9 + 2.65
+    expect(lengths(openingClearances(doc, door, door.id))).toEqual([2.55, 2.55, 2.65, 2.65])
   })
 })

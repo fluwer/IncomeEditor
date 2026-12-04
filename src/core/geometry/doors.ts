@@ -377,3 +377,62 @@ export function projectT(doc: ProjectDoc, ref: EdgeRef, p: Vec2): number | null 
   if (!e) return null
   return closestOnSegment(p, e[0], e[1]).t
 }
+
+export interface Clearance {
+  /** край проёма на ребре */
+  from: Vec2
+  /** ближайший угол стены или край соседнего проёма */
+  to: Vec2
+  length: number
+  /** единичная нормаль от стены в ту сторону, где ставится подпись */
+  side: Vec2
+}
+
+/** отрезки короче этого не показываем: проём вплотную к углу или соседу */
+const MIN_CLEARANCE = 0.005
+
+/**
+ * Расстояния от краёв проёма вдоль обоих рёбер (помещения и парного) до угла стены
+ * или до соседнего проёма на том же ребре — что ближе.
+ */
+export function openingClearances(
+  doc: ProjectDoc,
+  door: Pick<Door, 'a' | 'b' | 'width'>,
+  ignoreDoorId?: string,
+): Clearance[] {
+  const g = doorGeometry(doc, door, 0)
+  const roomA = findRoom(doc, door.a.roomId)
+  if (!g || !roomA) return []
+  // подпись ребра a — внутри помещения a, ребра b — по другую сторону стены
+  const sideA = mul(outwardNormal(roomA.vertices, edgeIndex(roomA, door.a.v1, door.a.v2)), -1)
+  const out: Clearance[] = []
+  for (const [ref, center, side] of [
+    [door.a, g.centerA, sideA],
+    [door.b, g.centerB, mul(sideA, -1)],
+  ] as const) {
+    const e = edgePoints(doc, ref)
+    if (!e) continue
+    const len = dist(e[0], e[1])
+    const u = norm(sub(e[1], e[0]))
+    const s = dot(sub(center, e[0]), u)
+    const lo = s - door.width / 2
+    const hi = s + door.width / 2
+    // ближайшие препятствия слева и справа от проёма: концы ребра и соседние проёмы
+    let left = 0
+    let right = len
+    for (const d of doc.doors) {
+      if (d.id === ignoreDoorId) continue
+      const dg = doorGeometry(doc, d, 0)
+      if (!dg) continue
+      const c = sameEdge(d.a, ref) ? dg.centerA : sameEdge(d.b, ref) ? dg.centerB : null
+      if (!c) continue
+      const ds = dot(sub(c, e[0]), u)
+      if (ds + d.width / 2 <= lo + 1e-6) left = Math.max(left, ds + d.width / 2)
+      else if (ds - d.width / 2 >= hi - 1e-6) right = Math.min(right, ds - d.width / 2)
+    }
+    const at = (t: number) => add(e[0], mul(u, t))
+    if (lo - left > MIN_CLEARANCE) out.push({ from: at(lo), to: at(left), length: lo - left, side })
+    if (right - hi > MIN_CLEARANCE) out.push({ from: at(hi), to: at(right), length: right - hi, side })
+  }
+  return out
+}

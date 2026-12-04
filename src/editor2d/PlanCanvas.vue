@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import { catalogEntry, WATER_KIND_COLOR } from '../core/catalog'
-import { doorGeometry } from '../core/geometry/doors'
+import { doorGeometry, openingClearances } from '../core/geometry/doors'
 import { wallPolygons } from '../core/geometry/walls'
 import { centroid, outwardNormal } from '../core/geometry/polygon'
 import { add, dist, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
@@ -213,6 +213,41 @@ function frame(
     caption: `${Math.round(width * 100)} см${kind === 'window' ? ', окно' : exterior ? ', входной' : ''}`,
   }
 }
+
+/** расстояния от краёв проёма до углов стены или соседних проёмов — пока проём ставят или двигают */
+const doorClearances = computed(() => {
+  const draft = editor.doorDraft
+  const sel = editor.selection
+  const preview = overlay.door
+  let cs: ReturnType<typeof openingClearances> = []
+  if (draft && draft.floor === editor.floor) {
+    const pl = draft.placement
+    if (pl.valid && pl.b) cs = openingClearances(doc.value, { a: pl.a, b: pl.b, width: pl.width })
+  } else if (preview) {
+    if (preview.valid && preview.b) cs = openingClearances(doc.value, { a: preview.a, b: preview.b, width: preview.width })
+  } else if (sel?.kind === 'door') {
+    const door = doc.value.doors.find((d) => d.id === sel.id)
+    if (door) cs = openingClearances(doc.value, door, door.id)
+  }
+  return cs.map((c, i) => {
+    const off = mul(c.side, 6 * k.value)
+    const a = add(c.from, off)
+    const b = add(c.to, off)
+    const tick = mul(c.side, 4 * k.value)
+    let angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
+    if (angle > 90) angle -= 180
+    if (angle < -90) angle += 180
+    return {
+      key: i,
+      a,
+      b,
+      ticks: [a, b].map((p) => [sub(p, tick), add(p, tick)]),
+      label: add(lerp(c.from, c.to, 0.5), mul(c.side, 16 * k.value)),
+      angle,
+      text: `${Math.round(c.length * 100)} см`,
+    }
+  })
+})
 
 const editRoom = computed(() => floorRooms.value.find((r) => r.id === editor.editRoomId) ?? null)
 const editMidpoints = computed(() => {
@@ -656,6 +691,31 @@ const cursorClass = computed(() => {
         </text>
       </g>
 
+      <!-- расстояния от краёв проёма до углов стены -->
+      <g v-if="doorClearances.length" class="clearances">
+        <g v-for="c in doorClearances" :key="c.key">
+          <line :x1="c.a.x" :y1="c.a.y" :x2="c.b.x" :y2="c.b.y" class="clearance" />
+          <line
+            v-for="(t, i) in c.ticks"
+            :key="i"
+            :x1="t[0].x"
+            :y1="t[0].y"
+            :x2="t[1].x"
+            :y2="t[1].y"
+            class="clearance"
+          />
+          <text
+            :transform="`translate(${c.label.x} ${c.label.y}) rotate(${c.angle})`"
+            :font-size="10 * k"
+            text-anchor="middle"
+            dominant-baseline="central"
+            class="label edge-label"
+          >
+            {{ c.text }}
+          </text>
+        </g>
+      </g>
+
       <!-- превью прибора с габаритами -->
       <g v-if="itemPreview" :transform="`translate(${itemPreview.p.x} ${itemPreview.p.y})`" class="item-preview">
         <rect
@@ -918,6 +978,12 @@ const cursorClass = computed(() => {
 }
 .edge-label {
   fill: var(--text-secondary);
+}
+.clearance {
+  stroke: var(--text-secondary);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
 }
 .edge-hit {
   stroke: transparent;
