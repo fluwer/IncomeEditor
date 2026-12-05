@@ -88,7 +88,7 @@ const stubs = [
           <div
             v-for="e in CATALOG"
             :key="e.key"
-            v-tooltip.bottom="`${e.name}, ${e.width}×${e.depth} м`"
+            v-tooltip.bottom="`${e.name}, ${Math.round(e.width * 100)}×${Math.round(e.depth * 100)}×${Math.round(e.height * 100)} см`"
             class="tile"
             @pointerdown="startPlacing($event, { kind: 'item', type: e.key })"
           >

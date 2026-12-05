@@ -60,7 +60,7 @@ function objToScene(rotationDeg: number): THREE.Matrix4 {
 
 /**
  * Разворачиваем модель как в Unity, ставим на пол (minY = 0) и центрируем в плане.
- * Размер модели в плане (ширина по X сцены, глубина по Z) кладём в userData.footprint —
+ * Размер модели (ширина по X сцены, глубина по Z, высота по Y) кладём в userData.footprint —
  * по нему модель вписывается в габарит прибора (fitScale).
  */
 export function normalize(group: THREE.Group, rotationDeg: number): THREE.Group {
@@ -73,19 +73,17 @@ export function normalize(group: THREE.Group, rotationDeg: number): THREE.Group 
   oriented.position.set(-center.x, -box.min.y, -center.z)
   const outer = new THREE.Group()
   outer.add(oriented)
-  outer.userData.footprint = { width: size.x, depth: size.z }
+  outer.userData.footprint = { width: size.x, depth: size.z, height: size.y }
   return outer
 }
 
 /**
- * Равномерный масштаб, при котором модель целиком помещается в прямоугольник прибора на плане.
- * Unity растягивала модель по ширине вдоль оси X файла. Для моделей, повёрнутых на 90°
- * (коллектор), это толщина, и модель раздувалась в несколько раз. А если условный габарит
- * из каталога шире реальной модели (гигиенический душ: 0.4 м против 0.1 м), растяжение по
- * ширине вытягивало её в высоту.
+ * Масштаб по трём осям, при котором модель точно совпадает с габаритом прибора: Ш × В × Г.
+ * Модели из SketchUp сделаны приблизительно (стиралка 55 см в высоту, ванна 57 см в глубину),
+ * а размеры на плане и в 3D должны быть одни и те же — поэтому вписываем по каждой оси отдельно.
  */
-export function fitScale(model: THREE.Object3D, width: number, depth: number): number {
-  const fp = model.userData.footprint as { width: number; depth: number } | undefined
-  if (!fp || fp.width < 1e-6 || fp.depth < 1e-6) return 1
-  return Math.min(width / fp.width, depth / fp.depth)
+export function fitScale(model: THREE.Object3D, width: number, depth: number, height: number): THREE.Vector3 {
+  const fp = model.userData.footprint as { width: number; depth: number; height: number } | undefined
+  const k = (want: number, have: number | undefined) => (have && have > 1e-6 ? want / have : 1)
+  return new THREE.Vector3(k(width, fp?.width), k(height, fp?.height), k(depth, fp?.depth))
 }

@@ -8,9 +8,12 @@ export interface CatalogEntry {
   /** короткая подпись для палитры и плана */
   short: string
   category: ItemCategory
-  /** габарит: ширина × глубина, м */
+  /** стандартный габарит тела прибора, м: ширина × глубина × высота (у прибора в проекте меняется) */
   width: number
   depth: number
+  height: number
+  /** низ прибора от пола, м: 0 — напольный, больше — подвесной */
+  elevation: number
   heightCm: number
   /** какие типы воды подводятся к прибору */
   kinds: WaterKind[]
@@ -29,6 +32,10 @@ export interface CatalogEntry {
   supplies?: WaterKind
 }
 
+/** габарит в сантиметрах: ширина, глубина, высота, низ от пола */
+type Size = [number, number, number, number]
+const sizeOf = ([w, d, h, e]: Size) => ({ width: w / 100, depth: d / 100, height: h / 100, elevation: e / 100 })
+
 const ALL: WaterKind[] = ['cold', 'hot', 'recirc']
 const COLD: WaterKind[] = ['cold']
 const CONSUMER_COLOR = '--item-consumer'
@@ -37,8 +44,7 @@ function consumer(
   key: string,
   name: string,
   short: string,
-  width: number,
-  depth: number,
+  size: Size,
   heightCm: number,
   kinds: WaterKind[],
   diameters: number[],
@@ -53,8 +59,7 @@ function consumer(
     name,
     short,
     category: 'consumer',
-    width,
-    depth,
+    ...sizeOf(size),
     heightCm,
     kinds,
     diameters,
@@ -71,30 +76,29 @@ function consumer(
 export const RECIRC_DIAMETER = 16
 
 export const CATALOG: CatalogEntry[] = [
-  consumer('bath', 'Ванна', 'Ванна', 1.8, 0.46, 30, ALL, [20], 20, 'Bathroom.obj'),
-  // У унитаза и биде ширина и глубина переставлены относительно Unity (там 0.6×0.3 и 0.56×0.4):
-  // Unity рисовала их боком, а здесь у всех приборов задняя сторона — верх прямоугольника (к стене)
-  consumer('toilet', 'Унитаз', 'Унитаз', 0.3, 0.6, 15, COLD, [16, 20], 16, 'Toilet.obj', {
+  // Стандартные габариты — типовые размеры приборов, модели вписываются в них по трём осям
+  // (viewer3d/models.ts). Спинка у всех приборов — верх прямоугольника на плане (к стене).
+  consumer('bath', 'Ванна', 'Ванна', [170, 75, 60, 0], 30, ALL, [20], 20, 'Bathroom.obj'),
+  consumer('toilet', 'Унитаз', 'Унитаз', [36, 65, 78, 0], 15, COLD, [16, 20], 16, 'Toilet.obj', {
     installation: true,
     modelInstallation: 'ToiletInstallation.obj',
   }),
-  consumer('bidet', 'Биде', 'Биде', 0.4, 0.56, 30, ALL, [16, 20], 16, 'Bide.obj', { installation: true }),
-  consumer('hygienicShower', 'Гигиенический душ', 'Гиг. душ', 0.4, 0.4, 90, ALL, [16, 20], 16, 'GigDush.obj', {
+  consumer('bidet', 'Биде', 'Биде', [36, 55, 45, 0], 30, ALL, [16, 20], 16, 'Bide.obj', { installation: true }),
+  consumer('hygienicShower', 'Гигиенический душ', 'Гиг. душ', [11, 17, 46, 45], 90, ALL, [16, 20], 16, 'GigDush.obj', {
     installation: true,
   }),
-  consumer('shower', 'Душ', 'Душ', 0.7, 0.7, 90, ALL, [20], 20, 'Shower.obj'),
-  consumer('washBasin', 'Умывальник', 'Умывальник', 0.655, 0.49, 90, ALL, [16, 20], 16, 'WashBasin.obj'),
-  consumer('kitchenSink', 'Кухонная раковина', 'Кух. раковина', 0.56, 0.5, 45, ALL, [16, 20], 16, 'KitchenSink.obj'),
-  consumer('dishwasher', 'Посудомоечная машина', 'Посудомойка', 0.545, 0.598, 45, COLD, [16], 16, 'Dishwasher.obj'),
-  consumer('washingMachine', 'Стиральная машина', 'Стиралка', 0.6, 0.6, 30, COLD, [16], 16, 'WashingMachine.obj'),
-  consumer('wateringTap', 'Поливочный кран', 'Полив. кран', 0.2, 0.2, 30, COLD, [16, 20], 20, 'WateringTap.obj'),
+  consumer('shower', 'Душ', 'Душ', [90, 90, 200, 0], 90, ALL, [20], 20, 'Shower.obj'),
+  consumer('washBasin', 'Умывальник', 'Умывальник', [55, 45, 85, 0], 90, ALL, [16, 20], 16, 'WashBasin.obj'),
+  consumer('kitchenSink', 'Кухонная раковина', 'Кух. раковина', [60, 50, 46, 65], 45, ALL, [16, 20], 16, 'KitchenSink.obj'),
+  consumer('dishwasher', 'Посудомоечная машина', 'Посудомойка', [60, 55, 82, 0], 45, COLD, [16], 16, 'Dishwasher.obj'),
+  consumer('washingMachine', 'Стиральная машина', 'Стиралка', [60, 60, 85, 0], 30, COLD, [16], 16, 'WashingMachine.obj'),
+  consumer('wateringTap', 'Поливочный кран', 'Полив. кран', [11, 38, 45, 0], 30, COLD, [16, 20], 20, 'WateringTap.obj'),
   {
     key: 'collector',
     name: 'Коллектор',
     short: 'Коллектор',
     category: 'collector',
-    width: 0.3,
-    depth: 0.1,
+    ...sizeOf([30, 10, 27, 76]),
     heightCm: 90,
     kinds: ALL,
     diameters: [16, 20],
@@ -109,8 +113,7 @@ export const CATALOG: CatalogEntry[] = [
     name: 'Узел ввода воды',
     short: 'УВВ',
     category: 'connector',
-    width: 0.4,
-    depth: 0.4,
+    ...sizeOf([40, 40, 30, 0]),
     heightCm: 30,
     kinds: [],
     diameters: [],
@@ -125,8 +128,7 @@ export const CATALOG: CatalogEntry[] = [
     name: 'Подключение к ГВС',
     short: 'ГВС',
     category: 'connector',
-    width: 0.3,
-    depth: 0.3,
+    ...sizeOf([30, 30, 10, 0]),
     heightCm: 0,
     kinds: [],
     diameters: [],
@@ -141,8 +143,7 @@ export const CATALOG: CatalogEntry[] = [
     name: 'Подключение к РГВС',
     short: 'РГВС',
     category: 'connector',
-    width: 0.3,
-    depth: 0.3,
+    ...sizeOf([30, 30, 10, 0]),
     heightCm: 0,
     kinds: [],
     diameters: [],
@@ -176,6 +177,21 @@ export const MODEL_ROTATION: Record<string, number> = {
 }
 
 const BY_KEY = new Map(CATALOG.map((e) => [e.key, e]))
+
+/** габарит тела прибора, м */
+export interface ItemSize {
+  width: number
+  depth: number
+  height: number
+  /** низ прибора от пола */
+  elevation: number
+}
+
+/** стандартный габарит типа прибора — с ним прибор ставится на план */
+export function defaultSize(key: string): ItemSize {
+  const { width, depth, height, elevation } = catalogEntry(key)
+  return { width, depth, height, elevation }
+}
 
 export function catalogEntry(key: string): CatalogEntry {
   const entry = BY_KEY.get(key)

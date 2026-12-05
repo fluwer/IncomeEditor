@@ -98,7 +98,13 @@ export interface Item {
   y: number
   /** градусы, по часовой стрелке */
   rotation: number
-  /** высота подключения над полом, см */
+  /** габарит тела прибора, м: ширина × глубина (на плане) × высота */
+  width: number
+  depth: number
+  height: number
+  /** низ прибора от пола, м */
+  elevation: number
+  /** высота подключения труб над полом, см */
   heightCm: number
   builtIn: boolean
   installation: boolean

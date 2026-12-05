@@ -1,7 +1,7 @@
 // Мутации документа. Вызываются из стора внутри транзакции истории.
 // Отказ из-за действия пользователя — UserError, стор показывает его уведомлением.
 
-import { catalogEntry, RECIRC_DIAMETER } from './catalog'
+import { catalogEntry, defaultSize, RECIRC_DIAMETER, type ItemSize } from './catalog'
 import {
   doorGeometry,
   doorOverlapsOthers,
@@ -268,6 +268,7 @@ export function placeItem(doc: ProjectDoc, type: string, floor: number, p: Vec2,
     x: p.x,
     y: p.y,
     rotation,
+    ...defaultSize(type),
     heightCm: entry.heightCm,
     builtIn: false,
     installation: false,
@@ -285,6 +286,34 @@ export function moveItem(doc: ProjectDoc, itemId: Id, p: Vec2): void {
   const room = roomAt(doc, item.floor, p)
   if (room) item.roomId = room.id
   rerouteAutoPipes(doc, [itemId])
+}
+
+/** пределы габарита прибора, м */
+const ITEM_SIDE_MIN = 0.02
+const ITEM_SIDE_MAX = 4
+const ITEM_ELEVATION_MAX = 3
+
+/** габарит прибора (любые из Ш, Г, В и низа от пола), м */
+export function setItemSize(doc: ProjectDoc, itemId: Id, patch: Partial<ItemSize>): void {
+  const item = findItem(doc, itemId) ?? fail('Объект не найден')
+  for (const key of ['width', 'depth', 'height'] as const) {
+    const v = patch[key]
+    if (v === undefined) continue
+    if (!(v >= ITEM_SIDE_MIN - 1e-9 && v <= ITEM_SIDE_MAX + 1e-9))
+      fail(`Размер прибора — от ${ITEM_SIDE_MIN * 100} до ${ITEM_SIDE_MAX * 100} см`)
+    item[key] = v
+  }
+  if (patch.elevation !== undefined) {
+    const v = patch.elevation
+    if (!(v >= 0 && v <= ITEM_ELEVATION_MAX + 1e-9)) fail(`Низ прибора — от 0 до ${ITEM_ELEVATION_MAX * 100} см от пола`)
+    item.elevation = v
+  }
+}
+
+/** вернуть стандартный габарит типа прибора */
+export function resetItemSize(doc: ProjectDoc, itemId: Id): void {
+  const item = findItem(doc, itemId) ?? fail('Объект не найден')
+  Object.assign(item, defaultSize(item.type))
 }
 
 /** поворот прибора на любой угол: приводится к 0…360, с точностью 0.1° */

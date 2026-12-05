@@ -286,9 +286,12 @@ const pipes = computed(() => {
 })
 
 // ─── Приборы ─────────────────────────────────────────────────────────────
-const itemView = (type: string) => {
-  const e = catalogEntry(type)
-  return { w: e.width, d: e.depth, color: tokenVar(e.colorToken), short: e.short, icon: 0.7 * Math.min(e.width, e.depth) }
+/** вид прибора на плане: габарит — свой у прибора, у превью из палитры — стандартный */
+const itemView = (it: { type: string; width?: number; depth?: number }) => {
+  const e = catalogEntry(it.type)
+  const w = it.width ?? e.width
+  const d = it.depth ?? e.depth
+  return { w, d, color: tokenVar(e.colorToken), short: e.short, icon: 0.7 * Math.min(w, d) }
 }
 const isItemSelected = (id: string) => editor.selection?.kind === 'item' && editor.selection.id === id
 /** ручка поворота — на таком расстоянии от передней стороны, px */
@@ -312,7 +315,7 @@ function frontPoint(rotation: number, dist: number): { x: number; y: number } {
 const itemPreview = computed(() => {
   const it = overlay.item
   if (!it) return null
-  return { ...it, ...itemView(it.type) }
+  return { ...it, ...itemView(it) }
 })
 
 // ─── Рисование ───────────────────────────────────────────────────────────
@@ -435,11 +438,11 @@ const cursorClass = computed(() => {
         <polygon v-for="r in ghostRooms" :key="r.id" :points="pts(r.vertices)" :fill="r.color" />
         <g v-for="it in ghostItems" :key="it.id" :transform="`translate(${it.x} ${it.y}) rotate(${it.rotation})`">
           <rect
-            :x="-itemView(it.type).w / 2"
-            :y="-itemView(it.type).d / 2"
-            :width="itemView(it.type).w"
-            :height="itemView(it.type).d"
-            :style="{ fill: itemView(it.type).color }"
+            :x="-itemView(it).w / 2"
+            :y="-itemView(it).d / 2"
+            :width="itemView(it).w"
+            :height="itemView(it).d"
+            :style="{ fill: itemView(it).color }"
           />
         </g>
       </g>
@@ -565,34 +568,34 @@ const cursorClass = computed(() => {
       >
         <g :transform="`rotate(${it.rotation})`">
           <rect
-            :x="-itemView(it.type).w / 2"
-            :y="-itemView(it.type).d / 2"
-            :width="itemView(it.type).w"
-            :height="itemView(it.type).d"
-            :style="{ fill: itemView(it.type).color }"
+            :x="-itemView(it).w / 2"
+            :y="-itemView(it).d / 2"
+            :width="itemView(it).w"
+            :height="itemView(it).d"
+            :style="{ fill: itemView(it).color }"
             class="item-body"
           />
           <!-- задняя сторона (к стене) -->
           <line
-            :x1="-itemView(it.type).w / 2"
-            :x2="itemView(it.type).w / 2"
-            :y1="-itemView(it.type).d / 2"
-            :y2="-itemView(it.type).d / 2"
+            :x1="-itemView(it).w / 2"
+            :x2="itemView(it).w / 2"
+            :y1="-itemView(it).d / 2"
+            :y2="-itemView(it).d / 2"
             class="item-back"
           />
           <!-- направление: стрелка у передней стороны -->
-          <polygon :points="pts(frontArrow(itemView(it.type).d))" class="item-dir" />
+          <polygon :points="pts(frontArrow(itemView(it).d))" class="item-dir" />
           <template v-if="isItemSelected(it.id) && editor.tool === 'select' && editor.mode === 'idle'">
             <line
               x1="0"
-              :y1="itemView(it.type).d / 2 + 9 * k"
+              :y1="itemView(it).d / 2 + 9 * k"
               x2="0"
-              :y2="itemView(it.type).d / 2 + ROTATE_HANDLE_PX * k"
+              :y2="itemView(it).d / 2 + ROTATE_HANDLE_PX * k"
               class="item-rotate-stalk"
             />
             <circle
               cx="0"
-              :cy="itemView(it.type).d / 2 + ROTATE_HANDLE_PX * k"
+              :cy="itemView(it).d / 2 + ROTATE_HANDLE_PX * k"
               :r="6 * k"
               class="item-rotate"
               data-hit="itemRotate"
@@ -601,27 +604,27 @@ const cursorClass = computed(() => {
           </template>
         </g>
         <rect
-          :x="-itemView(it.type).icon / 2"
-          :y="-itemView(it.type).icon / 2"
-          :width="itemView(it.type).icon"
-          :height="itemView(it.type).icon"
+          :x="-itemView(it).icon / 2"
+          :y="-itemView(it).icon / 2"
+          :width="itemView(it).icon"
+          :height="itemView(it).icon"
           :mask="`url(#item-icon-${it.type})`"
           class="item-icon"
         />
         <text
-          v-if="itemView(it.type).w * editor.camera.zoom > 12"
+          v-if="itemView(it).w * editor.camera.zoom > 12"
           class="label item-label"
-          :y="itemView(it.type).icon / 2 + 3 * k"
+          :y="itemView(it).icon / 2 + 3 * k"
           :font-size="9 * k"
           text-anchor="middle"
           dominant-baseline="hanging"
         >
-          {{ itemView(it.type).short }}
+          {{ itemView(it).short }}
         </text>
         <!-- угол во время поворота за ручку -->
         <text
           v-if="overlay.rotating === it.id"
-          v-bind="frontPoint(it.rotation, itemView(it.type).d / 2 + (ROTATE_HANDLE_PX + 16) * k)"
+          v-bind="frontPoint(it.rotation, itemView(it).d / 2 + (ROTATE_HANDLE_PX + 16) * k)"
           :font-size="11 * k"
           text-anchor="middle"
           dominant-baseline="central"

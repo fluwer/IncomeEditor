@@ -6,7 +6,7 @@ import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import * as cmd from '../core/commands'
-import { catalogEntry, CONNECTOR_FOR_KIND, RECIRC_DIAMETER, WATER_KIND_COLOR, WATER_KIND_LABEL } from '../core/catalog'
+import { catalogEntry, CONNECTOR_FOR_KIND, defaultSize, type ItemSize, RECIRC_DIAMETER, WATER_KIND_COLOR, WATER_KIND_LABEL } from '../core/catalog'
 import type { WaterKind } from '../core/model'
 import { pipeEnds, pipeLength, isInterFloor } from '../core/pipes/routing'
 import { findItem, itemsOfType, outgoingPipe } from '../core/queries'
@@ -113,6 +113,29 @@ function setHeight(v: number | null) {
   liveEdit((d) => (findItem(d, props.itemId)!.heightCm = Math.round(v)))
 }
 
+/** поля габарита: ширина и глубина — на плане, высота — в 3D */
+const SIZE_FIELDS = [
+  { key: 'width', label: 'Ш', title: 'Ширина, см' },
+  { key: 'depth', label: 'Г', title: 'Глубина, см' },
+  { key: 'height', label: 'В', title: 'Высота, см' },
+] as const
+
+/** метры → сантиметры для полей (без хвостов плавающей точки) */
+const cm = (m: number) => Math.round(m * 1000) / 10
+const sizeText = (s: ItemSize) => `${cm(s.width)}×${cm(s.depth)}×${cm(s.height)}, низ ${cm(s.elevation)}`
+
+const isStandardSize = computed(() => {
+  const it = item.value
+  if (!it) return true
+  const std = defaultSize(it.type)
+  return (['width', 'depth', 'height', 'elevation'] as const).every((k) => Math.abs(it[k] - std[k]) < 1e-6)
+})
+
+function setSize(key: keyof ItemSize, v: number | null) {
+  if (v === null) return
+  liveEdit((d) => cmd.setItemSize(d, props.itemId, { [key]: v / 100 }))
+}
+
 function setRotation(v: number | null) {
   if (v === null) return
   liveEdit((d) => cmd.setItemRotation(d, props.itemId, v))
@@ -137,12 +160,51 @@ const isPipeEdit = computed(() => editor.pipeEditItemId === props.itemId)
       <label class="kit-label" for="item-name">Название</label>
       <InputText id="item-name" v-model="nameDraft" size="small" fluid @blur="applyName" @keydown.enter="applyName" />
     </div>
-    <div class="field">
-      <span>Габариты, м</span>
-      <b>{{ entry.width }} × {{ entry.depth }}</b>
+    <div class="kit-field">
+      <div class="size-head">
+        <span class="kit-label">Габариты, см</span>
+        <Button
+          v-if="!isStandardSize"
+          v-tooltip.left="`Стандартные: ${sizeText(entry)}`"
+          label="Стандартные"
+          icon="pi pi-replay"
+          severity="secondary"
+          text
+          size="small"
+          @click="project.run((d) => cmd.resetItemSize(d, item!.id))"
+        />
+      </div>
+      <div class="size-row">
+        <label v-for="f in SIZE_FIELDS" :key="f.key" class="size-cell">
+          <span>{{ f.label }}</span>
+          <InputNumber
+            :input-id="`item-${f.key}`"
+            :model-value="cm(item[f.key])"
+            :min="2"
+            :max="400"
+            size="small"
+            fluid
+            :aria-label="f.title"
+            @update:model-value="(v: number | null) => setSize(f.key, v)"
+          />
+        </label>
+      </div>
     </div>
     <div class="field">
-      <label for="item-height">Высота над полом, см</label>
+      <label for="item-elevation">Низ от пола, см</label>
+      <InputNumber
+        input-id="item-elevation"
+        :model-value="cm(item.elevation)"
+        :min="0"
+        :max="300"
+        :step="5"
+        show-buttons
+        size="small"
+        @update:model-value="(v: number | null) => setSize('elevation', v)"
+      />
+    </div>
+    <div class="field">
+      <label for="item-height">Высота подключения, см</label>
       <InputNumber
         input-id="item-height"
         :model-value="item.heightCm"
@@ -301,6 +363,25 @@ const isPipeEdit = computed(() => editor.pipeEditItemId === props.itemId)
 </template>
 
 <style scoped>
+.size-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+}
+.size-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.size-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
 .water {
   display: flex;
   flex-direction: column;

@@ -19,6 +19,7 @@ import { createEmptyProject, type Vec2 } from './model'
 import { autoRoute, pipeLength } from './pipes/routing'
 import { floorArea, outgoingPipe } from './queries'
 import { parseProject } from './schema'
+import { defaultSize } from './catalog'
 
 const rect = (x: number, y: number, w: number, h: number): Vec2[] => [
   { x, y },
@@ -500,5 +501,28 @@ describe('поворот прибора', () => {
     at(300)
     cmd.rotateItem(doc, it.id, 90)
     expect(it.rotation).toBe(30)
+  })
+})
+
+describe('габарит прибора', () => {
+  it('прибор ставится со стандартным габаритом, его можно менять и сбросить', () => {
+    const { doc } = twoRooms()
+    const bath = cmd.placeItem(doc, 'bath', 1, { x: 2, y: 3 })
+    expect(bath).toMatchObject(defaultSize('bath'))
+    cmd.setItemSize(doc, bath.id, { width: 1.5, depth: 0.7, elevation: 0.1 })
+    expect(bath).toMatchObject({ width: 1.5, depth: 0.7, height: defaultSize('bath').height, elevation: 0.1 })
+    expect(() => cmd.setItemSize(doc, bath.id, { width: 0 })).toThrow()
+    expect(() => cmd.setItemSize(doc, bath.id, { height: 5 })).toThrow()
+    expect(() => cmd.setItemSize(doc, bath.id, { elevation: -0.1 })).toThrow()
+    cmd.resetItemSize(doc, bath.id)
+    expect(bath).toMatchObject(defaultSize('bath'))
+  })
+
+  it('старый проект без габаритов получает стандартные', () => {
+    const { doc } = twoRooms()
+    const it = cmd.placeItem(doc, 'washingMachine', 1, { x: 2, y: 3 })
+    const raw = JSON.parse(JSON.stringify(doc))
+    for (const k of ['width', 'depth', 'height', 'elevation']) delete raw.items[0][k]
+    expect(parseProject(raw).items[0]).toMatchObject({ id: it.id, ...defaultSize('washingMachine') })
   })
 })

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { CATALOG } from './catalog'
 import type { ProjectDoc } from './model'
 
 const vec2 = z.object({ x: z.number(), y: z.number() })
@@ -65,6 +66,11 @@ export const projectSchema = z.object({
       x: z.number(),
       y: z.number(),
       rotation: z.number(),
+      // габарит появился позже — у старых проектов его нет, дописываем стандартный (parseProject)
+      width: z.number().optional(),
+      depth: z.number().optional(),
+      height: z.number().optional(),
+      elevation: z.number().optional(),
       heightCm: z.number(),
       builtIn: z.boolean(),
       installation: z.boolean(),
@@ -99,11 +105,21 @@ export interface ProjectFile {
   assets: Record<string, string>
 }
 
-/** Миграции по полю version появятся здесь, когда формат начнёт меняться */
+/** Разбор документа с миграциями старых сохранений */
 export function parseProject(data: unknown): ProjectDoc {
-  return projectSchema.parse(data) as ProjectDoc
+  const doc = projectSchema.parse(data)
+  // приборы без габарита (до трёхмерных размеров) получают стандартный габарит своего типа
+  for (const item of doc.items) {
+    const std = CATALOG.find((e) => e.key === item.type)
+    item.width ??= std?.width ?? 0.3
+    item.depth ??= std?.depth ?? 0.3
+    item.height ??= std?.height ?? 0.3
+    item.elevation ??= std?.elevation ?? 0
+  }
+  return doc as ProjectDoc
 }
 
 export function parseProjectFile(data: unknown): ProjectFile {
-  return projectFileSchema.parse(data) as ProjectFile
+  const file = projectFileSchema.parse(data)
+  return { ...file, doc: parseProject(file.doc) } as ProjectFile
 }

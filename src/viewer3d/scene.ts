@@ -248,20 +248,21 @@ export class Scene3D {
   private async buildItem(item: Item, group: THREE.Group, token: number) {
     const e = catalogEntry(item.type)
     const holder = new THREE.Group()
-    holder.position.set(item.x, SLAB, item.y)
+    // подвесные приборы — на своей высоте от пола
+    holder.position.set(item.x, SLAB + item.elevation, item.y)
     holder.rotation.y = (-item.rotation * Math.PI) / 180
     const file = item.installation && e.modelInstallation ? e.modelInstallation : e.model
     const model = file ? await loadModel(file, MODEL_ROTATION[file] ?? 0) : null
     if (token !== this.buildToken) return
     if (model) {
       const m = model.clone()
-      m.scale.setScalar(fitScale(model, e.width, e.depth))
+      m.scale.copy(fitScale(model, item.width, item.depth, item.height))
       holder.add(m)
     } else {
       // точки подключения и приборы без модели — цветной блок
-      const h = Math.max(0.1, e.heightCm / 100 || 0.3)
+      const h = item.height
       const box = new THREE.Mesh(
-        new THREE.BoxGeometry(e.width, h, e.depth),
+        new THREE.BoxGeometry(item.width, h, item.depth),
         new THREE.MeshStandardMaterial({ color: tokenColor(e.colorToken) }),
       )
       box.position.y = h / 2
