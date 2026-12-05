@@ -16,6 +16,7 @@ import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import CountBadge from './CountBadge.vue'
 import ItemPanel from './ItemPanel.vue'
+import KeyButton from './KeyButton.vue'
 import { liveEdit } from './liveEdit'
 import { notify } from './notify'
 
@@ -187,8 +188,15 @@ function deletePlan() {
     <div v-else class="draft-error">{{ draft.placement.reason }}</div>
     <span class="hint-text">Тяните проём на плане вдоль стены или на другую стену, за края — ширина.</span>
     <div class="buttons">
-      <Button label="Применить" icon="pi pi-check" size="small" :disabled="!draft.placement.valid" @click="applyDoorDraft" />
-      <Button label="Отмена" severity="secondary" size="small" @click="cancelDoorDraft" />
+      <KeyButton
+        label="Применить"
+        icon="pi pi-check"
+        action="apply"
+        size="small"
+        :disabled="!draft.placement.valid"
+        @click="applyDoorDraft"
+      />
+      <KeyButton label="Отмена" action="cancel" severity="secondary" size="small" @click="cancelDoorDraft" />
     </div>
   </section>
 
@@ -246,8 +254,15 @@ function deletePlan() {
       <b>{{ roomArea(room).toFixed(2) }} м²</b>
     </div>
     <div class="buttons">
-      <Button label="Редактировать контур" icon="pi pi-pencil" severity="secondary" size="small" @click="editor.startEditRoom(room.id)" />
-      <Button label="Удалить" icon="pi pi-trash" severity="danger" text size="small" @click="deleteRoom" />
+      <KeyButton
+        label="Редактировать контур"
+        icon="pi pi-pencil"
+        action="edit"
+        severity="secondary"
+        size="small"
+        @click="editor.startEditRoom(room.id)"
+      />
+      <KeyButton label="Удалить" icon="pi pi-trash" action="delete" severity="danger" text size="small" @click="deleteRoom" />
     </div>
   </section>
 
@@ -298,9 +313,10 @@ function deletePlan() {
     </div>
     <span class="hint-text">Тяните проём на плане вдоль стены или на другую стену, за края — ширина.</span>
     <div class="buttons">
-      <Button
+      <KeyButton
         :label="door.kind === 'window' ? 'Удалить окно' : 'Удалить проём'"
         icon="pi pi-trash"
+        action="delete"
         severity="danger"
         text
         size="small"

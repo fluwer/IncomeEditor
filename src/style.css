@@ -448,6 +448,7 @@ p {
   --plan-door: #a1a1aa;              /* zinc-400 */
   --plan-door-stroke: #52525b;       /* zinc-600 */
   --plan-item-stroke: var(--surface-darkest);
+  --plan-item-icon: #18181b;          /* zinc-900: иконка прибора поверх его цвета */
 
   /* 3D-сцена */
   --scene-bg: var(--surface-darkest);

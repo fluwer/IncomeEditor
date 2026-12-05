@@ -15,6 +15,7 @@ import FloorPanel from './ui/FloorPanel.vue'
 import { bindToast, notify } from './ui/notify'
 import Overlays from './ui/Overlays.vue'
 import Palette from './ui/Palette.vue'
+import SectionRail from './ui/SectionRail.vue'
 import SelectionPanel from './ui/SelectionPanel.vue'
 import StartScreen from './ui/StartScreen.vue'
 import StatusBar from './ui/StatusBar.vue'
@@ -128,7 +129,8 @@ onMounted(() => {
     <template v-else>
       <TopBar @menu="onMenu" />
       <div class="editor-body">
-        <Palette @plan-loaded="canvas?.fitFloor()" />
+        <SectionRail />
+        <Palette v-if="!editor.paletteCollapsed" @plan-loaded="canvas?.fitFloor()" />
         <div class="stage">
           <PlanCanvas v-if="editor.view === '2d'" ref="canvas" />
           <Viewer3D v-else />

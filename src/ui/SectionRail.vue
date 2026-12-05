@@ -1,0 +1,108 @@
+<script setup lang="ts">
+import { useEditorStore, type Tab } from '../stores/editor'
+
+/**
+ * Полоса разделов слева — как свёрнутое боковое меню CRM (AppShell.vue: side-item).
+ * Новый раздел — строка в SECTIONS. Повторный клик по активному разделу сворачивает палитру.
+ */
+const editor = useEditorStore()
+
+interface Section {
+  value: Tab
+  label: string
+  /** иконка-маска из public/icons/sections */
+  icon: string
+}
+
+const base = import.meta.env.BASE_URL
+const SECTIONS: Section[] = [
+  { value: 'markup', label: 'Разметка', icon: `${base}icons/sections/markup.png` },
+  { value: 'water', label: 'Водоснабжение', icon: `${base}icons/sections/water.png` },
+]
+
+function choose(s: Section) {
+  if (editor.tab === s.value) editor.paletteCollapsed = !editor.paletteCollapsed
+  else {
+    editor.tab = s.value
+    editor.paletteCollapsed = false
+  }
+}
+</script>
+
+<template>
+  <nav class="rail" aria-label="Разделы">
+    <button
+      v-for="s in SECTIONS"
+      :key="s.value"
+      v-tooltip.right="s.label"
+      type="button"
+      class="rail-item"
+      :class="{ 'rail-item--active': editor.tab === s.value, 'rail-item--open': editor.tab === s.value && !editor.paletteCollapsed }"
+      :aria-label="s.label"
+      :aria-pressed="editor.tab === s.value"
+      @click="choose(s)"
+    >
+      <span class="rail-icon" :style="{ '--icon': `url(${s.icon})` }" />
+    </button>
+  </nav>
+</template>
+
+<style scoped>
+.rail {
+  width: 52px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  background: var(--surface-dark);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-inset-glow);
+  overflow-y: auto;
+}
+.rail-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--radius-field);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.rail-item:hover {
+  background: var(--surface-card-hover);
+  color: var(--text-primary);
+}
+.rail-item--active,
+.rail-item--active:hover {
+  background: var(--surface-mid);
+  color: var(--accent);
+}
+/* полоска у раскрытого раздела — видно, что палитра принадлежит ему */
+.rail-item--open::before {
+  content: '';
+  position: absolute;
+  left: -7px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.rail-icon {
+  width: 22px;
+  height: 22px;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+</style>

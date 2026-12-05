@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import Button from 'primevue/button'
-import { catalogEntry, WATER_KIND_COLOR } from '../core/catalog'
+import { CATALOG, catalogEntry, WATER_KIND_COLOR } from '../core/catalog'
 import { doorGeometry, openingClearances } from '../core/geometry/doors'
 import { wallPolygons } from '../core/geometry/walls'
 import { centroid, outwardNormal } from '../core/geometry/polygon'
@@ -14,6 +13,8 @@ import { useProjectStore } from '../stores/project'
 import { useCanvasController } from './controller'
 import { applyDoorDraft, cancelDoorDraft } from './doorDraft'
 import { drawnPipePath } from './pipeOffset'
+import { itemIconUrl } from '../ui/itemIcons'
+import KeyButton from '../ui/KeyButton.vue'
 import { tokenVar } from '../ui/tokens'
 
 const editor = useEditorStore()
@@ -287,7 +288,7 @@ const pipes = computed(() => {
 // ─── Приборы ─────────────────────────────────────────────────────────────
 const itemView = (type: string) => {
   const e = catalogEntry(type)
-  return { w: e.width, d: e.depth, color: tokenVar(e.colorToken), short: e.short }
+  return { w: e.width, d: e.depth, color: tokenVar(e.colorToken), short: e.short, icon: 0.8 * Math.min(e.width, e.depth) }
 }
 const isItemSelected = (id: string) => editor.selection?.kind === 'item' && editor.selection.id === id
 
@@ -325,14 +326,14 @@ const marquee = computed(() => {
 
 const hint = computed(() => {
   if (editor.mode === 'drawPolygon')
-    return 'ЛКМ — поставить точку, ПКМ — убрать последнюю, клик по первой точке или Enter — сомкнуть контур'
+    return 'ЛКМ — поставить точку, ПКМ — убрать последнюю, клик по первой точке — сомкнуть контур'
   if (editor.mode === 'drawRect') return 'Растяните прямоугольник ЛКМ. ПКМ — удалить последний созданный'
   if (editor.mode === 'editRoom')
     return 'Тяните вершины и середины стен. Клик по стене — новая точка, ПКМ по точке — удалить'
   if (editor.pipeEditItemId) return 'Клик по трубе — новая точка трассы, тяните точки, ПКМ по точке — удалить'
   if (editor.doorDraft)
     return editor.doorDraft.placement.valid
-      ? 'Тяните проём вдоль стены или на другую стену, за края — ширина. Enter — применить, Esc — отмена'
+      ? 'Тяните проём вдоль стены или на другую стену, за края — ширина'
       : `${editor.doorDraft.placement.reason ?? 'Здесь нельзя поставить проём'}. Перетащите проём на другую стену`
   if (doorEdit.value) return 'Тяните проём вдоль стены или на другую стену, за края — ширина'
   return ''
@@ -379,6 +380,10 @@ const cursorClass = computed(() => {
           <rect :width="7 * k" :height="7 * k" class="hatch-bg" />
           <line x1="0" y1="0" x2="0" :y2="7 * k" class="hatch-line" :stroke-width="1.5 * k" />
         </pattern>
+        <!-- иконки приборов: белый рисунок как маска, цвет задаёт заливка -->
+        <mask v-for="e in CATALOG" :id="`item-icon-${e.key}`" :key="e.key" maskContentUnits="objectBoundingBox">
+          <image :href="itemIconUrl(e.key)" width="1" height="1" preserveAspectRatio="xMidYMid meet" />
+        </mask>
       </defs>
       <rect :x="view.x" :y="view.y" :width="view.w" :height="view.h" fill="url(#grid-major)" />
       <line :x1="view.x" :x2="view.x + view.w" y1="0" y2="0" class="axis" />
@@ -556,12 +561,22 @@ const cursorClass = computed(() => {
           :y2="-itemView(it.type).d / 2"
           class="item-back"
         />
+        <rect
+          :x="-itemView(it.type).icon / 2"
+          :y="-itemView(it.type).icon / 2"
+          :width="itemView(it.type).icon"
+          :height="itemView(it.type).icon"
+          :mask="`url(#item-icon-${it.type})`"
+          class="item-icon"
+        />
+        <!-- название — у выделенного прибора, под ним: в центре теперь иконка -->
         <text
-          v-if="editor.layers.roomNames && itemView(it.type).w * editor.camera.zoom > 30"
+          v-if="isItemSelected(it.id)"
           class="label"
+          :y="itemView(it.type).d / 2 + 4 * k"
           :font-size="10 * k"
           text-anchor="middle"
-          dominant-baseline="central"
+          dominant-baseline="hanging"
         >
           {{ itemView(it.type).short }}
         </text>
@@ -726,6 +741,14 @@ const cursorClass = computed(() => {
           :style="{ fill: itemPreview.color }"
           :class="{ invalid: !itemPreview.valid }"
         />
+        <rect
+          :x="-itemPreview.icon / 2"
+          :y="-itemPreview.icon / 2"
+          :width="itemPreview.icon"
+          :height="itemPreview.icon"
+          :mask="`url(#item-icon-${itemPreview.type})`"
+          class="item-icon"
+        />
         <text :y="-itemPreview.d / 2 - 6 * k" :font-size="10 * k" text-anchor="middle" class="label">
           {{ itemPreview.w.toFixed(2) }} м
         </text>
@@ -743,36 +766,48 @@ const cursorClass = computed(() => {
     <div v-if="hint" class="hint v2-card">
       <span class="hint-text">{{ hint }}</span>
       <div class="hint-actions">
-        <Button
+        <KeyButton
           v-if="editor.mode === 'drawPolygon'"
           size="small"
           label="Сомкнуть контур"
           icon="pi pi-check"
+          action="apply"
           @click="ctl.closeContour"
         />
-        <Button
-          v-if="editor.mode !== 'idle'"
+        <KeyButton
+          v-if="editor.mode === 'editRoom'"
           size="small"
           severity="secondary"
-          :label="editor.mode === 'editRoom' ? 'Готово' : 'Закончить'"
+          label="Готово"
+          action="apply"
+          @click="ctl.cancelDrawing"
+        />
+        <KeyButton
+          v-else-if="editor.mode !== 'idle'"
+          size="small"
+          severity="secondary"
+          label="Закончить"
+          action="cancel"
           @click="ctl.cancelDrawing"
         />
         <template v-if="editor.doorDraft">
-          <Button
+          <KeyButton
             size="small"
             label="Применить"
             icon="pi pi-check"
+            action="apply"
             :disabled="!editor.doorDraft.placement.valid"
             @click="applyDoorDraft"
           />
-          <Button size="small" severity="secondary" label="Отмена" @click="cancelDoorDraft" />
+          <KeyButton size="small" severity="secondary" label="Отмена" action="cancel" @click="cancelDoorDraft" />
         </template>
-        <Button
+        <KeyButton
           v-if="editor.pipeEditItemId"
           size="small"
           severity="secondary"
           label="Зафиксировать"
           icon="pi pi-lock"
+          action="apply"
           @click="editor.pipeEditItemId = null"
         />
       </div>
@@ -946,6 +981,10 @@ const cursorClass = computed(() => {
 .item rect.selected {
   stroke: var(--accent);
   stroke-width: 2.5;
+}
+.item-icon {
+  fill: var(--plan-item-icon);
+  pointer-events: none;
 }
 .item-back {
   stroke: var(--plan-item-stroke);

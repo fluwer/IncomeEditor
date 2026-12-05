@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import type { DoorPlacement } from '../core/geometry/doors'
 import type { Id, OpeningKind, Room, Vec2 } from '../core/model'
 
@@ -29,11 +29,32 @@ export interface DoorDraft {
   placement: DoorPlacement
 }
 
+const PALETTE_COLLAPSED_KEY = 'editor-palette-collapsed'
+
+function readFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeFlag(key: string, v: boolean): void {
+  try {
+    localStorage.setItem(key, v ? '1' : '0')
+  } catch {
+    // хранилище недоступно (приватный режим) — просто не запоминаем
+  }
+}
+
 /** Состояние интерфейса: не сохраняется в проект и не попадает в историю */
 export const useEditorStore = defineStore('editor', () => {
   const floor = ref(1)
   const view = ref<'2d' | '3d'>('2d')
   const tab = ref<Tab>('markup')
+  /** палитра раздела свёрнута (остаётся только полоса разделов); запоминается в браузере */
+  const paletteCollapsed = ref(readFlag(PALETTE_COLLAPSED_KEY))
+  watch(paletteCollapsed, (v) => writeFlag(PALETTE_COLLAPSED_KEY, v))
   const tool = ref<Tool>('select')
   const mode = ref<Mode>('idle')
   const selection = ref<Selection>(null)
@@ -108,6 +129,7 @@ export const useEditorStore = defineStore('editor', () => {
     floor,
     view,
     tab,
+    paletteCollapsed,
     tool,
     mode,
     selection,

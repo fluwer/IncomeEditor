@@ -7,10 +7,10 @@ import { findDoorPlacement, minOpeningWidth, resizeDoorFromEnd, type DoorPlaceme
 import { bbox, centroid } from '../core/geometry/polygon'
 import { alignToPoints, snapToGrid } from '../core/geometry/snap'
 import { closestOnSegment, dist, sub } from '../core/geometry/vec'
-import type { Id, Vec2 } from '../core/model'
+import { FLOOR_COUNT, type Id, type Vec2 } from '../core/model'
 import { pipePath } from '../core/pipes/routing'
 import { findItem, findPipe, findRoom, outlineOf, roomAt, roomsOnFloor } from '../core/queries'
-import { useEditorStore } from '../stores/editor'
+import { useEditorStore, type Tool } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { notify } from '../ui/notify'
 import { closeMenu, openMenu, promptNumber, promptState, type MenuOption } from '../ui/services'
@@ -732,15 +732,26 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       if (code === 'Escape' || code === 'Delete' || code === 'Backspace') return cancelDoorDraft()
     }
     if (code === 'Escape') {
-      if (editor.placing) {
+      if (editor.pipeEditItemId) editor.pipeEditItemId = null
+      else if (editor.placing) {
         editor.placing = null
         overlay.door = overlay.item = null
       } else if (editor.mode !== 'idle') cancelDrawing()
       else editor.select(null)
       return
     }
-    if (code === 'Enter' && editor.mode === 'drawPolygon') return closeContour()
+    if (code === 'Enter') {
+      if (editor.mode === 'drawPolygon') return closeContour()
+      // «Готово» в правке контура, «Зафиксировать» в правке трасс
+      if (editor.mode === 'editRoom') return cancelDrawing()
+      if (editor.pipeEditItemId) return void (editor.pipeEditItemId = null)
+      return
+    }
     if (code === 'Delete' || code === 'Backspace') return deleteSelection()
+    if (!ctrl && !e.altKey && shortcut(code, e.shiftKey)) {
+      e.preventDefault()
+      return
+    }
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code) && !ctrl) {
       pressed.add(code)
       if (!raf) {
@@ -748,6 +759,46 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
         raf = requestAnimationFrame(panFrame)
       }
     }
+  }
+
+  /** одиночные клавиши (подписи — ui/hotkeys.ts); true — клавиша обработана */
+  function shortcut(code: string, shift: boolean): boolean {
+    // во время перетаскивания, рисования и расстановки буквы не перехватываем
+    if (drag || editor.mode !== 'idle' || editor.placing || editor.doorDraft) return false
+    const sel = editor.selection
+    const tools: Record<string, Tool> = { KeyV: 'select', KeyG: 'multiselect', KeyM: 'move' }
+    if (tools[code]) {
+      editor.setTool(tools[code])
+      return true
+    }
+    const digit = /^Digit(\d)$/.exec(code)?.[1]
+    if (digit !== undefined && Number(digit) < FLOOR_COUNT) {
+      editor.setFloor(Number(digit))
+      fitFloor()
+      return true
+    }
+    switch (code) {
+      case 'KeyF':
+        fitFloor()
+        return true
+      case 'KeyP':
+        editor.startDrawing('drawPolygon')
+        return true
+      case 'KeyB':
+        editor.startDrawing('drawRect')
+        return true
+      case 'KeyR':
+        if (sel?.kind !== 'item') return false
+        project.run((d) => cmd.rotateItem(d, sel.id, shift ? 45 : 90))
+        return true
+      case 'KeyE':
+        if (sel?.kind === 'room') editor.startEditRoom(sel.id)
+        else if (sel?.kind === 'item' && doc().pipes.some((p) => p.from === sel.id || p.to === sel.id))
+          editor.pipeEditItemId = sel.id
+        else return false
+        return true
+    }
+    return false
   }
 
   function onKeyUp(e: KeyboardEvent) {

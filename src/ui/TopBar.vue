@@ -5,6 +5,7 @@ import Popover from 'primevue/popover'
 import SelectButton from 'primevue/selectbutton'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
+import { withKey } from './hotkeys'
 
 /**
  * Шапка редактора по образцу верхней панели CRM (AppShell.vue):
@@ -62,7 +63,7 @@ function toggleFullscreen() {
 
     <div class="topbar-end">
       <button
-        v-tooltip.bottom="'Отменить (Ctrl+Z)'"
+        v-tooltip.bottom="withKey('Отменить', 'undo')"
         type="button"
         class="icon-btn"
         aria-label="Отменить"
@@ -72,7 +73,7 @@ function toggleFullscreen() {
         <span class="pi pi-undo" />
       </button>
       <button
-        v-tooltip.bottom="'Повторить (Ctrl+Shift+Z)'"
+        v-tooltip.bottom="withKey('Повторить', 'redo')"
         type="button"
         class="icon-btn"
         aria-label="Повторить"

@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import Button from 'primevue/button'
-import Tab from 'primevue/tab'
-import TabList from 'primevue/tablist'
-import Tabs from 'primevue/tabs'
 import { CATALOG } from '../core/catalog'
-import { useEditorStore, type Placing, type Tab as EditorTab } from '../stores/editor'
+import { useEditorStore, type Placing } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { notify } from './notify'
 import PlanCard from './PlanCard.vue'
+import { itemIconUrl } from './itemIcons'
+import KeyButton from './KeyButton.vue'
 import { tokenVar } from './tokens'
 
 const editor = useEditorStore()
@@ -27,6 +25,8 @@ function startPlacing(e: PointerEvent, placing: Placing) {
 }
 
 
+const TITLES = { markup: 'Разметка', water: 'Водоснабжение' } as const
+
 const stubs = [
   { label: 'Радиатор', icon: 'pi pi-bars' },
   { label: 'Конвектор', icon: 'pi pi-minus' },
@@ -35,12 +35,7 @@ const stubs = [
 
 <template>
   <aside class="palette">
-    <Tabs :value="editor.tab" @update:value="(v) => (editor.tab = v as EditorTab)">
-      <TabList>
-        <Tab value="markup">Разметка</Tab>
-        <Tab value="water">Водоснабжение</Tab>
-      </TabList>
-    </Tabs>
+    <div class="palette-head">{{ TITLES[editor.tab] }}</div>
 
     <div class="palette-body">
       <template v-if="editor.tab === 'markup'">
@@ -48,20 +43,22 @@ const stubs = [
         <PlanCard @loaded="emit('planLoaded')" />
 
         <div class="section-label">Контуры</div>
-        <Button
+        <KeyButton
           v-tooltip.right="
             hasOutline ? 'Нарисовать помещение по точкам' : 'Первый контур этажа станет холстом: внешний контур со стенами'
           "
           label="По точкам"
           icon="pi pi-pencil"
+          action="drawPolygon"
           :severity="editor.mode === 'drawPolygon' ? undefined : 'secondary'"
           size="small"
           fluid
           @click="editor.startDrawing('drawPolygon')"
         />
-        <Button
+        <KeyButton
           label="Прямоугольником"
           icon="pi pi-stop"
+          action="drawRect"
           :severity="editor.mode === 'drawRect' ? undefined : 'secondary'"
           size="small"
           fluid
@@ -95,8 +92,11 @@ const stubs = [
             class="tile"
             @pointerdown="startPlacing($event, { kind: 'item', type: e.key })"
           >
-            <span class="tile-mark" :style="{ background: tokenVar(e.colorToken) }" />
-            <span>{{ e.short }}</span>
+            <span class="tile-item-icon" :style="{ '--icon': `url(${itemIconUrl(e.key)})` }" />
+            <span class="tile-caption">
+              <span class="tile-dot" :style="{ background: tokenVar(e.colorToken) }" />
+              {{ e.short }}
+            </span>
           </div>
         </div>
       </template>
@@ -116,6 +116,13 @@ const stubs = [
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-inset-glow);
   overflow: hidden;
+}
+.palette-head {
+  padding: 12px 14px 10px;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .palette-body {
   flex: 1;
@@ -190,6 +197,23 @@ const stubs = [
   background-size: 100% 1px;
   background-position: center;
   background-repeat: no-repeat;
+}
+.tile-item-icon {
+  width: 34px;
+  height: 34px;
+  background: var(--text-primary);
+  mask: var(--icon) center / contain no-repeat;
+}
+.tile-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.tile-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
 }
 .tile-icon {
   height: 18px;

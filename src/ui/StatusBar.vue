@@ -3,13 +3,14 @@ import Button from 'primevue/button'
 import SelectButton from 'primevue/selectbutton'
 import { FLOOR_COUNT } from '../core/model'
 import { useEditorStore, type Tool } from '../stores/editor'
+import { HOTKEYS, withKey } from './hotkeys'
 
 const editor = useEditorStore()
 
 const tools: { value: Tool; icon: string; label: string }[] = [
-  { value: 'select', icon: 'pi pi-arrow-up-left', label: 'Выбор' },
-  { value: 'multiselect', icon: 'pi pi-objects-column', label: 'Мультивыделение комнат рамкой' },
-  { value: 'move', icon: 'pi pi-arrows-alt', label: 'Перемещение комнат' },
+  { value: 'select', icon: 'pi pi-arrow-up-left', label: withKey('Выбор', 'toolSelect') },
+  { value: 'multiselect', icon: 'pi pi-objects-column', label: withKey('Мультивыделение комнат рамкой', 'toolMultiselect') },
+  { value: 'move', icon: 'pi pi-arrows-alt', label: withKey('Перемещение комнат', 'toolMove') },
 ]
 const floors = Array.from({ length: FLOOR_COUNT }, (_, i) => ({ label: String(i), value: i }))
 
@@ -41,7 +42,7 @@ function setFloor(f: number | null) {
         </template>
       </SelectButton>
       <Button
-        v-tooltip.top="'Показать весь этаж'"
+        v-tooltip.top="withKey('Показать весь этаж', 'fitFloor')"
         icon="pi pi-expand"
         severity="secondary"
         text
@@ -51,7 +52,7 @@ function setFloor(f: number | null) {
       />
     </div>
     <div class="line">
-      <span class="caption">Этаж</span>
+      <span v-tooltip.top="`Клавиши ${HOTKEYS.floors}`" class="caption">Этаж</span>
       <SelectButton
         :model-value="editor.floor"
         :options="floors"

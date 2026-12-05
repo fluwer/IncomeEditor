@@ -13,6 +13,7 @@ import { findItem, itemsOfType, outgoingPipe } from '../core/queries'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import CountBadge from './CountBadge.vue'
+import KeyButton from './KeyButton.vue'
 import { liveEdit } from './liveEdit'
 import { tokenVar } from './tokens'
 
@@ -232,9 +233,10 @@ const isPipeEdit = computed(() => editor.pipeEditItemId === props.itemId)
     </template>
 
     <div v-if="hasPipes" class="buttons">
-      <Button
+      <KeyButton
         :label="isPipeEdit ? 'Зафиксировать трассы' : 'Редактировать трассы'"
         :icon="isPipeEdit ? 'pi pi-lock' : 'pi pi-pencil'"
+        :action="isPipeEdit ? 'apply' : 'edit'"
         :severity="isPipeEdit ? undefined : 'secondary'"
         size="small"
         @click="togglePipeEdit"
@@ -256,23 +258,25 @@ const isPipeEdit = computed(() => editor.pipeEditItemId === props.itemId)
       />
     </div>
     <div class="buttons">
-      <Button
-        label="45°"
-        icon="pi pi-refresh"
-        severity="secondary"
-        size="small"
-        aria-label="Повернуть на 45°"
-        @click="project.run((d) => cmd.rotateItem(d, item!.id, 45))"
-      />
-      <Button
+      <KeyButton
         label="90°"
         icon="pi pi-refresh"
+        action="rotate90"
         severity="secondary"
         size="small"
         aria-label="Повернуть на 90°"
         @click="project.run((d) => cmd.rotateItem(d, item!.id, 90))"
       />
-      <Button label="Удалить" icon="pi pi-trash" severity="danger" text size="small" @click="remove" />
+      <KeyButton
+        label="45°"
+        icon="pi pi-refresh"
+        action="rotate45"
+        severity="secondary"
+        size="small"
+        aria-label="Повернуть на 45°"
+        @click="project.run((d) => cmd.rotateItem(d, item!.id, 45))"
+      />
+      <KeyButton label="Удалить" icon="pi pi-trash" action="delete" severity="danger" text size="small" @click="remove" />
     </div>
   </section>
 </template>
