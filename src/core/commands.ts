@@ -287,9 +287,16 @@ export function moveItem(doc: ProjectDoc, itemId: Id, p: Vec2): void {
   rerouteAutoPipes(doc, [itemId])
 }
 
+/** поворот прибора на любой угол: приводится к 0…360, с точностью 0.1° */
+export function setItemRotation(doc: ProjectDoc, itemId: Id, deg: number): void {
+  const item = findItem(doc, itemId) ?? fail('Объект не найден')
+  const r = Math.round(((((deg % 360) + 360) % 360) * 10)) / 10
+  item.rotation = r >= 360 ? 0 : r
+}
+
 export function rotateItem(doc: ProjectDoc, itemId: Id, deg: number): void {
   const item = findItem(doc, itemId) ?? fail('Объект не найден')
-  item.rotation = (((item.rotation + deg) % 360) + 360) % 360
+  setItemRotation(doc, itemId, item.rotation + deg)
 }
 
 export function deleteItem(doc: ProjectDoc, itemId: Id): void {

@@ -113,6 +113,11 @@ function setHeight(v: number | null) {
   liveEdit((d) => (findItem(d, props.itemId)!.heightCm = Math.round(v)))
 }
 
+function setRotation(v: number | null) {
+  if (v === null) return
+  liveEdit((d) => cmd.setItemRotation(d, props.itemId, v))
+}
+
 function remove() {
   project.run((d) => cmd.deleteItem(d, props.itemId))
   editor.select(null)
@@ -147,6 +152,20 @@ const isPipeEdit = computed(() => editor.pipeEditItemId === props.itemId)
         show-buttons
         size="small"
         @update:model-value="setHeight"
+      />
+    </div>
+    <div class="field">
+      <label for="item-rotation">Поворот, °</label>
+      <InputNumber
+        input-id="item-rotation"
+        :model-value="item.rotation"
+        :min="0"
+        :max="359"
+        :step="15"
+        :max-fraction-digits="1"
+        show-buttons
+        size="small"
+        @update:model-value="setRotation"
       />
     </div>
 
@@ -260,21 +279,21 @@ const isPipeEdit = computed(() => editor.pipeEditItemId === props.itemId)
     <div class="buttons">
       <KeyButton
         label="90°"
-        icon="pi pi-refresh"
-        action="rotate90"
+        icon="pi pi-replay"
+        action="rotateCcw"
         severity="secondary"
         size="small"
-        aria-label="Повернуть на 90°"
-        @click="project.run((d) => cmd.rotateItem(d, item!.id, 90))"
+        aria-label="Повернуть на 90° против часовой"
+        @click="project.run((d) => cmd.rotateItem(d, item!.id, -90))"
       />
       <KeyButton
-        label="45°"
+        label="90°"
         icon="pi pi-refresh"
-        action="rotate45"
+        action="rotateCw"
         severity="secondary"
         size="small"
-        aria-label="Повернуть на 45°"
-        @click="project.run((d) => cmd.rotateItem(d, item!.id, 45))"
+        aria-label="Повернуть на 90° по часовой"
+        @click="project.run((d) => cmd.rotateItem(d, item!.id, 90))"
       />
       <KeyButton label="Удалить" icon="pi pi-trash" action="delete" severity="danger" text size="small" @click="remove" />
     </div>

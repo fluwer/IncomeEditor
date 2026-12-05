@@ -487,3 +487,18 @@ describe('расстояния от проёма до концов стены', 
     expect(lengths(openingClearances(doc, door, door.id))).toEqual([2.55, 2.55, 2.65, 2.65])
   })
 })
+
+describe('поворот прибора', () => {
+  it('любой угол приводится к 0…360 с точностью 0.1°', () => {
+    const { doc } = twoRooms()
+    const it = cmd.placeItem(doc, 'bath', 1, { x: 2, y: 3 })
+    const at = (deg: number) => (cmd.setItemRotation(doc, it.id, deg), it.rotation)
+    expect(at(-30)).toBe(330)
+    expect(at(725)).toBe(5)
+    expect(at(37.26)).toBe(37.3)
+    expect(at(359.97)).toBe(0)
+    at(300)
+    cmd.rotateItem(doc, it.id, 90)
+    expect(it.rotation).toBe(30)
+  })
+})

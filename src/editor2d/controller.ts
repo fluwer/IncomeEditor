@@ -30,10 +30,14 @@ const ALIGN_PX = 8
 /** минимальная сторона прямоугольной комнаты, м */
 const MIN_RECT = 0.3
 const PAN_KEYS_SPEED = 600 // px/с
+/** прилипание поворота прибора к кратным 45°, градусы */
+const ROTATE_SNAP_DEG = 4
 
 type Hit =
   | { kind: 'room'; id: Id }
   | { kind: 'item'; id: Id }
+  /** ручка поворота выделенного прибора */
+  | { kind: 'itemRotate'; id: Id }
   | { kind: 'door'; id: Id }
   | { kind: 'plan'; floor: number }
   | { kind: 'pipe'; id: Id }
@@ -53,6 +57,7 @@ type Drag =
   | { kind: 'edge'; room: Id; ids: [Id, Id]; orig: [Vec2, Vec2]; start: Vec2 }
   | { kind: 'rooms'; ids: Id[]; start: Vec2; applied: Vec2 }
   | { kind: 'item'; id: Id; offset: Vec2 }
+  | { kind: 'itemRotate'; id: Id }
   | { kind: 'pipePoint'; id: Id; index: number }
   | { kind: 'marquee'; start: Vec2 }
   | { kind: 'rect'; start: Vec2 }
@@ -79,6 +84,8 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     rect: null as { a: Vec2; b: Vec2 } | null,
     door: null as DoorPlacement | null,
     item: null as ItemPreview | null,
+    /** прибор, который сейчас поворачивают за ручку (у ручки показывается угол) */
+    rotating: null as Id | null,
   })
 
   let drag: Drag | null = null
@@ -107,6 +114,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     switch (d.hit) {
       case 'room':
       case 'item':
+      case 'itemRotate':
       case 'door':
       case 'pipe':
         return { kind: d.hit, id: d.id! }
@@ -419,6 +427,11 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
         }
         return
       }
+      case 'itemRotate':
+        project.begin()
+        drag = { kind: 'itemRotate', id: hit.id }
+        overlay.rotating = hit.id
+        return
       case 'item': {
         if (editor.selection?.kind !== 'item' || editor.selection.id !== hit.id) editor.select({ kind: 'item', id: hit.id })
         if (editor.tool !== 'multiselect') {
@@ -567,6 +580,13 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       case 'item':
         project.live((doc) => cmd.moveItem(doc, d.id, snap(sub(p, d.offset))))
         return
+      case 'itemRotate': {
+        const item = findItem(doc(), d.id)
+        if (!item) return
+        const angle = rotationToward(item, p, e.shiftKey)
+        project.live((doc) => cmd.setItemRotation(doc, d.id, angle))
+        return
+      }
       case 'pipePoint':
         project.live((doc) => {
           const pipe = findPipe(doc, d.id)
@@ -624,7 +644,9 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
         })
         return
       case 'item':
+      case 'itemRotate':
       case 'pipePoint':
+        overlay.rotating = null
         project.commit()
         return
       case 'doorMove':
@@ -761,6 +783,18 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     }
   }
 
+  /**
+   * Угол прибора, при котором его передняя сторона смотрит на курсор.
+   * Перед — локальная +Y; после rotate(θ) по часовой она указывает в (−sin θ, cos θ).
+   * Рядом с кратными 45° угол прилипает, с Shift — шаг 15°.
+   */
+  function rotationToward(center: Vec2, p: Vec2, shift: boolean): number {
+    const deg = (Math.atan2(-(p.x - center.x), p.y - center.y) * 180) / Math.PI
+    if (shift) return Math.round(deg / 15) * 15
+    const near = Math.round(deg / 45) * 45
+    return Math.abs(deg - near) <= ROTATE_SNAP_DEG ? near : Math.round(deg)
+  }
+
   /** одиночные клавиши (подписи — ui/hotkeys.ts); true — клавиша обработана */
   function shortcut(code: string, shift: boolean): boolean {
     // во время перетаскивания, рисования и расстановки буквы не перехватываем
@@ -789,7 +823,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
         return true
       case 'KeyR':
         if (sel?.kind !== 'item') return false
-        project.run((d) => cmd.rotateItem(d, sel.id, shift ? 45 : 90))
+        project.run((d) => cmd.rotateItem(d, sel.id, shift ? -90 : 90))
         return true
       case 'KeyE':
         if (sel?.kind === 'room') editor.startEditRoom(sel.id)

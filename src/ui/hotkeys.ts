@@ -14,8 +14,8 @@ export const HOTKEYS = {
   floors: '0–4',
   drawPolygon: 'P',
   drawRect: 'B',
-  rotate90: 'R',
-  rotate45: 'Shift+R',
+  rotateCw: 'R',
+  rotateCcw: 'Shift+R',
   edit: 'E',
 } as const
 
