@@ -19,6 +19,7 @@ import { createEmptyProject, type Vec2 } from './model'
 import { autoRoute, pipeLength } from './pipes/routing'
 import { floorArea, outgoingPipe } from './queries'
 import { parseProject } from './schema'
+import { newId } from './ids'
 import { defaultSize } from './catalog'
 
 const rect = (x: number, y: number, w: number, h: number): Vec2[] => [
@@ -524,5 +525,19 @@ describe('габарит прибора', () => {
     const raw = JSON.parse(JSON.stringify(doc))
     for (const k of ['width', 'depth', 'height', 'elevation']) delete raw.items[0][k]
     expect(parseProject(raw).items[0]).toMatchObject({ id: it.id, ...defaultSize('washingMachine') })
+  })
+})
+
+describe('ключи объектов', () => {
+  it('12 hex-символов и без crypto.randomUUID (http без HTTPS)', () => {
+    const original = crypto.randomUUID
+    Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true })
+    try {
+      const ids = new Set(Array.from({ length: 1000 }, () => newId()))
+      expect(ids.size).toBe(1000)
+      for (const id of ids) expect(id).toMatch(/^[0-9a-f]{12}$/)
+    } finally {
+      Object.defineProperty(crypto, 'randomUUID', { value: original, configurable: true })
+    }
   })
 })
