@@ -4,7 +4,6 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: income-editor
-    # как у CRM: сеть хоста — nginx слушает EDITOR_PORT на сервере, бекенд доступен по 127.0.0.1
     network_mode: host
     environment:
       EDITOR_PORT: ${EDITOR_PORT:-3010}

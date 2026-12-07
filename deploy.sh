@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# Деплой редактора на сервер: закоммиченный код → сервер → docker compose.
-# Запуск вручную: ./deploy.sh (настройки в .env) или SSH_HOST=… SSH_USER=… ./deploy.sh.
-# Его же вызывает GitHub Actions (.github/workflows/deploy.yml).
-# rsync не нужен: код уходит через git archive | ssh tar — работает и в Git Bash на Windows.
-
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# .env: переменные окружения важнее значений из файла
 if [ -f .env ]; then
     while IFS='=' read -r key value; do
         [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]] || continue
