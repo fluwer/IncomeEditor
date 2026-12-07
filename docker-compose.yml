@@ -6,6 +6,7 @@ services:
     container_name: income-editor
     network_mode: host
     environment:
+      EDITOR_LISTEN: ${EDITOR_LISTEN:-127.0.0.1}
       EDITOR_PORT: ${EDITOR_PORT:-3010}
       API_UPSTREAM: ${API_UPSTREAM:-http://127.0.0.1:8020}
     restart: unless-stopped

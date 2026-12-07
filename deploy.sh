@@ -39,7 +39,7 @@ echo "2/3 Сборка и перезапуск контейнера..."
 echo "3/3 Проверка..."
 for i in 1 2 3 4 5; do
     if "${SSH[@]}" "curl -fsS http://127.0.0.1:$EDITOR_PORT/health" >/dev/null 2>&1; then
-        echo "Готово: http://$SSH_HOST:$EDITOR_PORT"
+        echo "Готово: контейнер отвечает на 127.0.0.1:$EDITOR_PORT, снаружи редактор открывается через домен"
         exit 0
     fi
     sleep 2
