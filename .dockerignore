@@ -1,0 +1,21 @@
+# зависимости и сборка — ставятся и собираются внутри образа
+node_modules
+dist
+
+# git, CI, IDE, локальные настройки
+.git
+.gitignore
+.github
+.idea
+.vscode
+.claude
+
+# настройки деплоя и окружения не нужны для сборки
+.env
+.env.*
+deploy.sh
+
+# прочее
+*.log
+.DS_Store
+Thumbs.db

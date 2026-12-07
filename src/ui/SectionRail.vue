@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useEditorStore, type Tab } from '../stores/editor'
+import { publicUrl } from './itemIcons'
 
 /**
  * Полоса разделов слева — как свёрнутое боковое меню CRM (AppShell.vue: side-item).
@@ -14,10 +15,9 @@ interface Section {
   icon: string
 }
 
-const base = import.meta.env.BASE_URL
 const SECTIONS: Section[] = [
-  { value: 'markup', label: 'Разметка', icon: `${base}icons/sections/markup.png` },
-  { value: 'water', label: 'Водоснабжение', icon: `${base}icons/sections/water.png` },
+  { value: 'markup', label: 'Разметка', icon: publicUrl('icons/sections/markup.png') },
+  { value: 'water', label: 'Водоснабжение', icon: publicUrl('icons/sections/water.png') },
 ]
 
 function choose(s: Section) {

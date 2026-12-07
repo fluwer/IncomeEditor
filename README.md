@@ -9,10 +9,34 @@ npm install
 npm run dev        # http://localhost:5173
 npm test           # юнит-тесты ядра (vitest)
 npm run typecheck
-npm run build      # статическая сборка в dist/ (подходит для GitHub Pages)
+npm run build      # статическая сборка в dist/
 ```
 
 Проект открывается по ссылке `?project_id=<ключ>`. Если проекта с таким ключом нет, создаётся новый.
+
+## Деплой
+
+Редактор работает на своём сервере в Docker: сборка Vite раздаётся nginx'ом на порту `EDITOR_PORT` (по умолчанию 3010). `/api/` проксируется на бекенд FastAPI (`API_UPSTREAM`, по умолчанию `http://127.0.0.1:8020`). Раскладка та же, что у CRM.
+
+| Файл | Назначение |
+|---|---|
+| `Dockerfile` | Сборка на `node:20-alpine`, раздача на `nginx:alpine` |
+| `nginx.conf` | Шаблон nginx: порт и адрес бекенда подставляются при старте контейнера |
+| `docker-compose.yml` | Сервис `income-editor`, сеть хоста |
+| `deploy.sh` | Отправляет закоммиченный код (`git archive`) по SSH и пересобирает контейнер. `rsync` не нужен |
+| `.env-example` | Пример настроек: порт, бекенд, SSH. Копируется в `.env`, который не попадает в git |
+
+**Вручную:** заполнить в `.env` поля `SSH_HOST` и `SSH_USER` (при необходимости `SSH_PORT` и `DEPLOY_PATH`), затем:
+
+```bash
+./deploy.sh
+```
+
+**Автоматически:** при пуше в `main` GitHub Actions (`.github/workflows/deploy.yml`) прогоняет тесты и проверку типов, затем запускает тот же `deploy.sh`.
+- **Секреты репозитория:** `SSH_HOST`, `SSH_USER`, `SSH_KEY` (приватный ключ), при необходимости `SSH_PORT`.
+- **Переменные репозитория:** `DEPLOY_PATH` и `EDITOR_PORT`, если они отличаются от значений по умолчанию.
+
+На сервере в `DEPLOY_PATH` может лежать свой `.env` с `EDITOR_PORT` и `API_UPSTREAM`. Деплой его не трогает.
 
 ## Архитектура
 
