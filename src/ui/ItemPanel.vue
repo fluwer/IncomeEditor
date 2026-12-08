@@ -105,7 +105,9 @@ function setDiameter(kind: WaterKind, value: number) {
 }
 
 function setFlag(flag: 'builtIn' | 'installation' | 'sharedRoute', value: boolean) {
-  project.run((d) => (findItem(d, props.itemId)![flag] = value))
+  // общий маршрут при включении ещё и выравнивает трассы прибора
+  if (flag === 'sharedRoute') project.run((d) => cmd.setSharedRoute(d, props.itemId, value))
+  else project.run((d) => (findItem(d, props.itemId)![flag] = value))
 }
 
 function setHeight(v: number | null) {

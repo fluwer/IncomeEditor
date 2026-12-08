@@ -16,7 +16,7 @@ import {
 import { openingHeightsError } from './geometry/openings'
 import { ensureClockwise, area } from './geometry/polygon'
 import { newId } from './ids'
-import type { Door, Id, Item, OpeningKind, Pipe, ProjectDoc, Room, Vec2, WaterKind } from './model'
+import { WATER_KINDS, type Door, type Id, type Item, type OpeningKind, type Pipe, type ProjectDoc, type Room, type Vec2, type WaterKind } from './model'
 import { autoRoute } from './pipes/routing'
 import {
   findItem,
@@ -366,51 +366,84 @@ export function connect(doc: ProjectDoc, fromId: Id, kind: WaterKind, toId: Id |
     auto: !sibling,
   }
   doc.pipes.push(pipe)
+  // при общем маршруте новая труба идёт той же трассой, что и остальные трубы прибора
+  if (from.sharedRoute) {
+    const leader = sharedRouteLeader(doc, fromId)
+    if (leader) syncSharedRoute(doc, leader)
+  }
   return pipe
 }
 
 export function rerouteAutoPipes(doc: ProjectDoc, itemIds: Id[]): void {
   const ids = new Set(itemIds)
+  const shared = new Set<Id>()
   for (const pipe of doc.pipes) {
     if (!pipe.auto || !(ids.has(pipe.from) || ids.has(pipe.to))) continue
     const from = findItem(doc, pipe.from)
     const to = findItem(doc, pipe.to)
     if (from && to) pipe.points = routeFor(doc, from, to)
+    if (from?.sharedRoute) shared.add(from.id)
+  }
+  // общий маршрут: после пересчёта трассы прибора снова одинаковые
+  for (const id of shared) {
+    const leader = sharedRouteLeader(doc, id)
+    if (leader) syncSharedRoute(doc, leader)
   }
 }
 
-/** трубы, которые редактируются вместе («общий маршрут» у потребителя) */
-function linkedPipes(doc: ProjectDoc, pipe: Pipe): Pipe[] {
+// ─── Общий маршрут ─────────────────────────────────────────────────────────
+// Трубы потребителя с «общим маршрутом» идут одной трассой: правится одна труба,
+// затем её трасса целиком копируется в остальные (а не точка с тем же номером —
+// у разошедшихся трасс номера не совпадают).
+
+/** скопировать трассу трубы во все трубы её прибора, если у него общий маршрут */
+function syncSharedRoute(doc: ProjectDoc, pipe: Pipe): void {
   const from = findItem(doc, pipe.from)
-  if (!from?.sharedRoute) return [pipe]
-  return doc.pipes.filter((p) => p.from === pipe.from)
+  if (!from?.sharedRoute) return
+  for (const other of doc.pipes) {
+    if (other === pipe || other.from !== pipe.from) continue
+    other.points = clone(pipe.points)
+    other.auto = pipe.auto
+  }
+}
+
+/** ведущая труба общего маршрута: первая ручная по порядку воды, иначе первая */
+function sharedRouteLeader(doc: ProjectDoc, itemId: Id): Pipe | undefined {
+  const order = (p: Pipe) => WATER_KINDS.indexOf(p.kind)
+  const own = doc.pipes.filter((p) => p.from === itemId).sort((a, b) => order(a) - order(b))
+  return own.find((p) => !p.auto) ?? own[0]
+}
+
+/** включить или выключить общий маршрут; при включении трассы выравниваются по ведущей трубе */
+export function setSharedRoute(doc: ProjectDoc, itemId: Id, on: boolean): void {
+  const item = findItem(doc, itemId) ?? fail('Объект не найден')
+  item.sharedRoute = on
+  if (!on) return
+  const leader = sharedRouteLeader(doc, itemId)
+  if (leader) syncSharedRoute(doc, leader)
 }
 
 export function insertPipePoint(doc: ProjectDoc, pipeId: Id, index: number, p: Vec2): void {
   const pipe = findPipe(doc, pipeId) ?? fail('Труба не найдена')
-  for (const pp of linkedPipes(doc, pipe)) {
-    if (pp !== pipe && pp.points.length !== pipe.points.length) continue
-    pp.points.splice(index, 0, { x: p.x, y: p.y })
-    pp.auto = false
-  }
+  pipe.points.splice(index, 0, { x: p.x, y: p.y })
+  pipe.auto = false
+  syncSharedRoute(doc, pipe)
 }
 
 export function movePipePoint(doc: ProjectDoc, pipeId: Id, index: number, p: Vec2): void {
   const pipe = findPipe(doc, pipeId) ?? fail('Труба не найдена')
-  for (const pp of linkedPipes(doc, pipe)) {
-    if (!pp.points[index]) continue
-    pp.points[index] = { x: p.x, y: p.y }
-    pp.auto = false
-  }
+  if (!pipe.points[index]) return
+  pipe.points[index] = { x: p.x, y: p.y }
+  pipe.auto = false
+  syncSharedRoute(doc, pipe)
 }
 
 export function removePipePoint(doc: ProjectDoc, pipeId: Id, index: number): void {
   const pipe = findPipe(doc, pipeId) ?? fail('Труба не найдена')
-  for (const pp of linkedPipes(doc, pipe)) {
-    if (!pp.points[index]) continue
-    pp.points.splice(index, 1)
-    pp.auto = false
-  }
+  if (!pipe.points[index]) return
+  pipe.points.splice(index, 1)
+  pipe.auto = false
+  syncSharedRoute(doc, pipe)
 }
 
 /** Сбросить трассы труб прибора к автоматическим */

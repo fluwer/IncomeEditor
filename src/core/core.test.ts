@@ -340,6 +340,68 @@ describe('трубы', () => {
     cmd.movePipePoint(doc, cold.id, 0, { x: 3, y: 1 })
     expect(hot.points[0]).toEqual({ x: 3, y: 1 })
   })
+
+  describe('«общий маршрут»: трассы прибора всегда одинаковые', () => {
+    /** умывальник с холодной и горячей к коллектору, общий маршрут включён */
+    function sharedSink() {
+      const { doc } = twoRooms()
+      const sink = cmd.placeItem(doc, 'washBasin', 1, { x: 1, y: 1 })
+      const coll = cmd.placeItem(doc, 'collector', 1, { x: 4, y: 3 })
+      const cold = cmd.connect(doc, sink.id, 'cold', coll.id)!
+      const hot = cmd.connect(doc, sink.id, 'hot', coll.id)!
+      cmd.setSharedRoute(doc, sink.id, true)
+      return { doc, sink, coll, cold, hot }
+    }
+
+    it('вставка точки в первую по списку трубу доходит до остальных', () => {
+      const { doc, cold, hot } = sharedSink()
+      cmd.insertPipePoint(doc, cold.id, 0, { x: 2, y: 2 })
+      expect(hot.points).toEqual(cold.points)
+      expect(hot.points).toContainEqual({ x: 2, y: 2 })
+    })
+
+    it('вставка и удаление через вторую трубу', () => {
+      const { doc, cold, hot } = sharedSink()
+      cmd.insertPipePoint(doc, hot.id, 0, { x: 2, y: 2 })
+      expect(cold.points).toEqual(hot.points)
+      cmd.removePipePoint(doc, cold.id, 0)
+      expect(hot.points).toEqual(cold.points)
+      expect(hot.points).not.toContainEqual({ x: 2, y: 2 })
+    })
+
+    it('включение выравнивает разошедшиеся трассы по холодной', () => {
+      const { doc } = twoRooms()
+      const sink = cmd.placeItem(doc, 'washBasin', 1, { x: 1, y: 1 })
+      const coll = cmd.placeItem(doc, 'collector', 1, { x: 4, y: 3 })
+      const hot = cmd.connect(doc, sink.id, 'hot', coll.id)!
+      const cold = cmd.connect(doc, sink.id, 'cold', coll.id)!
+      cmd.insertPipePoint(doc, cold.id, 0, { x: 2, y: 2 })
+      cmd.insertPipePoint(doc, hot.id, 0, { x: 3, y: 0.5 })
+      cmd.insertPipePoint(doc, hot.id, 0, { x: 1, y: 2.5 })
+      expect(hot.points).not.toEqual(cold.points)
+      cmd.setSharedRoute(doc, sink.id, true)
+      expect(hot.points).toEqual(cold.points)
+      // после выравнивания правка второй точки двигает её же у всех, без прыжков
+      cmd.movePipePoint(doc, hot.id, 1, { x: 3.5, y: 1.5 })
+      expect(cold.points).toEqual(hot.points)
+      expect(cold.points[1]).toEqual({ x: 3.5, y: 1.5 })
+    })
+
+    it('после перемещения прибора автотрассы остаются одинаковыми', () => {
+      const { doc, sink, cold, hot } = sharedSink()
+      cmd.moveItem(doc, sink.id, { x: 1.5, y: 4 })
+      expect(hot.points).toEqual(cold.points)
+      expect(hot.auto).toBe(cold.auto)
+    })
+
+    it('без общего маршрута трубы правятся по отдельности', () => {
+      const { doc, sink, cold, hot } = sharedSink()
+      cmd.setSharedRoute(doc, sink.id, false)
+      const before = JSON.parse(JSON.stringify(hot.points))
+      cmd.insertPipePoint(doc, cold.id, 0, { x: 2, y: 2 })
+      expect(hot.points).toEqual(before)
+    })
+  })
 })
 
 describe('реактивный документ (как в приложении)', () => {
