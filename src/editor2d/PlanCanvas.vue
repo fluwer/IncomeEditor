@@ -269,6 +269,7 @@ const pipes = computed(() => {
     // параллельные трубы разных типов рисуем рядом
     const path = drawnPipePath(pipePath(doc.value, pipe), pipe.kind, k.value)
     const editing = editor.pipeEditItemId === pipe.from || editor.pipeEditItemId === pipe.to
+    const sel = editor.selection
     out.push({
       pipe,
       path,
@@ -276,6 +277,8 @@ const pipes = computed(() => {
       faded: runFloor !== editor.floor,
       riser: riserPoint(doc.value, pipe),
       editing,
+      // труба выделенного прибора — поверх приборов бежит пунктир по ходу воды
+      flowing: sel?.kind === 'item' && (sel.id === pipe.from || sel.id === pipe.to),
       // ручки — на нарисованной линии: вершины трассы без концов пути (приборов)
       points: editing ? path.slice(1, -1) : [],
     })
@@ -594,29 +597,18 @@ const cursorClass = computed(() => {
         </text>
       </g>
 
-      <!-- трубы -->
+      <!-- трубы (редактируемые — в слое поверх приборов, ниже) -->
       <g v-for="p in pipes" :key="p.pipe.id" :opacity="p.faded ? 0.25 : 1">
         <polyline :points="pts(p.path)" class="pipe-hit" data-hit="pipe" :data-id="p.pipe.id" />
         <polyline
+          v-if="!p.editing"
           :points="pts(p.path)"
           class="pipe"
           :style="{ stroke: p.color }"
           :stroke-dasharray="p.faded ? `${6 * k} ${4 * k}` : undefined"
-          :stroke-width="p.editing ? 3 * k : 2 * k"
+          :stroke-width="2 * k"
         />
         <circle v-if="p.riser" :cx="p.riser.x" :cy="p.riser.y" :r="6 * k" class="riser" :style="{ stroke: p.color }" />
-        <circle
-          v-for="(pt, i) in p.points"
-          :key="i"
-          :cx="pt.x"
-          :cy="pt.y"
-          :r="5 * k"
-          class="pipe-point"
-          :style="{ fill: p.color }"
-          data-hit="pipePoint"
-          :data-id="p.pipe.id"
-          :data-index="i"
-        />
       </g>
 
       <!-- приборы: габарит поворачивается, иконка и название стоят ровно -->
@@ -696,6 +688,34 @@ const cursorClass = computed(() => {
           {{ Math.round(it.rotation) }}°
         </text>
       </g>
+
+      <!-- поверх приборов: трубы в правке трассы (клик по трубе и точкам под прибором достаётся трубе)
+           и бегущий пунктир по трубам выделенного прибора -->
+      <template v-for="p in pipes" :key="`top-${p.pipe.id}`">
+        <g v-if="p.editing" :opacity="p.faded ? 0.25 : 1">
+          <polyline :points="pts(p.path)" class="pipe-hit" data-hit="pipe" :data-id="p.pipe.id" />
+          <polyline :points="pts(p.path)" class="pipe" :style="{ stroke: p.color }" :stroke-width="3 * k" />
+        </g>
+        <polyline
+          v-if="p.flowing"
+          :points="pts(p.path)"
+          class="pipe-flow"
+          :stroke-width="1.2 * k"
+          :stroke-dasharray="`${6 * k} ${6 * k}`"
+        />
+        <circle
+          v-for="(pt, i) in p.points"
+          :key="i"
+          :cx="pt.x"
+          :cy="pt.y"
+          :r="5 * k"
+          class="pipe-point"
+          :style="{ fill: p.color }"
+          data-hit="pipePoint"
+          :data-id="p.pipe.id"
+          :data-index="i"
+        />
+      </template>
 
       <!-- подписи: названия и площади помещений -->
       <g v-if="editor.layers.roomNames" class="labels">
@@ -1044,6 +1064,29 @@ const cursorClass = computed(() => {
   stroke-width: 10;
   vector-effect: non-scaling-stroke;
   cursor: pointer;
+}
+/* бегущий пунктир по трубам выделенного прибора: шаг пунктира 12 px на экране,
+   смещение растёт — пунктир идёт от конца пути к началу, то есть по ходу воды
+   (путь трубы: потребитель → коллектор → точка подключения) */
+.pipe-flow {
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-linecap: round;
+  pointer-events: none;
+  animation: pipe-flow 0.8s linear infinite;
+}
+@keyframes pipe-flow {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: calc(var(--k) * 12);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pipe-flow {
+    animation: none;
+  }
 }
 .riser {
   fill: var(--plan-bg);
