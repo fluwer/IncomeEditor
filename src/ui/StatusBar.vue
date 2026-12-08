@@ -31,6 +31,7 @@ function setFloor(f: number | null) {
       <SelectButton
         :model-value="editor.tool"
         :options="tools"
+        option-label="label"
         option-value="value"
         data-key="value"
         :allow-empty="false"

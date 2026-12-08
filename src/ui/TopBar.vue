@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import Checkbox from 'primevue/checkbox'
 import Popover from 'primevue/popover'
 import SelectButton from 'primevue/selectbutton'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
+import { isFullscreen, toggleFullscreen } from './fullscreen'
 import { withKey } from './hotkeys'
 
 /**
@@ -33,10 +34,9 @@ function setView(v: '2d' | '3d' | null) {
   if (v && v !== editor.view) editor.setView(v)
 }
 
-function toggleFullscreen() {
-  if (document.fullscreenElement) void document.exitFullscreen()
-  else void document.documentElement.requestFullscreen()
-}
+const fullscreenLabel = computed(() =>
+  isFullscreen.value ? 'Выйти из полного экрана · удерживайте Esc' : 'Полный экран',
+)
 </script>
 
 <template>
@@ -116,13 +116,13 @@ function toggleFullscreen() {
       </Popover>
 
       <button
-        v-tooltip.bottom="'Полный экран'"
+        v-tooltip.bottom="fullscreenLabel"
         type="button"
         class="icon-btn"
-        aria-label="Полный экран"
+        :aria-label="fullscreenLabel"
         @click="toggleFullscreen"
       >
-        <span class="pi pi-window-maximize" />
+        <span class="pi" :class="isFullscreen ? 'pi-window-minimize' : 'pi-window-maximize'" />
       </button>
     </div>
   </header>
