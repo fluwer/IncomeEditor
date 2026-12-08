@@ -1,5 +1,5 @@
 import type { Vec2 } from '../model'
-import { add, closestOnSegment, mul, norm, perp, sub } from './vec'
+import { add, closestOnSegment, cross, mul, norm, perp, sub } from './vec'
 
 /**
  * Знаковая площадь (шнуровка). При оси Y вниз положительная площадь означает обход
@@ -73,6 +73,25 @@ export function nearestEdge(p: Vec2, pts: Vec2[]): EdgeHit | null {
   for (let i = 0; i < pts.length; i++) {
     const hit = closestOnSegment(p, pts[i], pts[(i + 1) % pts.length])
     if (!best || hit.dist < best.dist) best = { index: i, ...hit }
+  }
+  return best
+}
+
+/**
+ * Расстояние вдоль луча origin + t·dir (dir — единичный) до ближайшего ребра контура,
+ * или null, если луч контур не пересекает.
+ */
+export function rayHit(origin: Vec2, dir: Vec2, pts: Vec2[]): number | null {
+  let best: number | null = null
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]
+    const e = sub(pts[(i + 1) % pts.length], a)
+    const denom = cross(dir, e)
+    if (Math.abs(denom) < 1e-12) continue // луч параллелен ребру
+    const ao = sub(a, origin)
+    const t = cross(ao, e) / denom
+    const u = cross(ao, dir) / denom
+    if (t > 1e-9 && u >= -1e-9 && u <= 1 + 1e-9 && (best === null || t < best)) best = t
   }
   return best
 }

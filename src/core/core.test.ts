@@ -20,6 +20,8 @@ import { autoRoute, pipeLength } from './pipes/routing'
 import { floorArea, outgoingPipe } from './queries'
 import { parseProject } from './schema'
 import { newId } from './ids'
+import { itemClearances } from './geometry/itemClearances'
+import { rayHit } from './geometry/polygon'
 import { defaultSize } from './catalog'
 
 const rect = (x: number, y: number, w: number, h: number): Vec2[] => [
@@ -539,5 +541,41 @@ describe('ключи объектов', () => {
     } finally {
       Object.defineProperty(crypto, 'randomUUID', { value: original, configurable: true })
     }
+  })
+})
+
+describe('расстояния от прибора до стен', () => {
+  const sorted = (cs: { length: number }[]) => cs.map((c) => +c.length.toFixed(3)).sort((a, b) => a - b)
+
+  it('луч до ближайшего ребра контура', () => {
+    const sq = rect(0, 0, 4, 4)
+    expect(rayHit({ x: 2, y: 2 }, { x: 1, y: 0 }, sq)).toBeCloseTo(2)
+    expect(rayHit({ x: 5, y: 2 }, { x: 1, y: 0 }, sq)).toBeNull()
+  })
+
+  it('ванна у стены: спинка вплотную, остальные стороны — до стен', () => {
+    const room = rect(0, 0, 4, 3)
+    expect(sorted(itemClearances(room, { x: 2, y: 0.375 }, 0, 1.7, 0.75))).toEqual([1.15, 1.15, 2.25])
+  })
+
+  it('поворот на 90°: расстояния идут по осям прибора', () => {
+    const room = rect(0, 0, 4, 3)
+    const cs = itemClearances(room, { x: 2, y: 1.5 }, 90, 1.7, 0.75)
+    expect(sorted(cs)).toEqual([0.65, 0.65, 1.625, 1.625])
+    // перед после поворота на 90° по часовой смотрит влево (−X)
+    expect(cs[0].to.x).toBeCloseTo(0)
+  })
+
+  it('Г-образная комната: луч упирается во внутренний угол', () => {
+    const room = [
+      { x: 0, y: 0 },
+      { x: 4, y: 0 },
+      { x: 4, y: 2 },
+      { x: 2, y: 2 },
+      { x: 2, y: 4 },
+      { x: 0, y: 4 },
+    ]
+    const right = itemClearances(room, { x: 1, y: 3 }, 0, 0.4, 0.4).find((c) => c.to.x > c.from.x + 1e-9)
+    expect(right?.length).toBeCloseTo(0.8)
   })
 })

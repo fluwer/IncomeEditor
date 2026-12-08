@@ -3,14 +3,16 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { CATALOG, catalogEntry, WATER_KIND_COLOR } from '../core/catalog'
 import { doorGeometry, openingClearances } from '../core/geometry/doors'
 import { wallPolygons } from '../core/geometry/walls'
-import { centroid, outwardNormal } from '../core/geometry/polygon'
-import { add, dist, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
+import { itemClearances } from '../core/geometry/itemClearances'
+import { centroid, outwardNormal, signedArea } from '../core/geometry/polygon'
+import { add, dist, lerp, mul, norm, perp, rotate, sub } from '../core/geometry/vec'
 import type { OpeningKind, Room, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor, riserPoint } from '../core/pipes/routing'
-import { roomArea } from '../core/queries'
+import { roomArea, roomAt } from '../core/queries'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { useCanvasController } from './controller'
+import DimLine from './DimLine.vue'
 import { applyDoorDraft, cancelDoorDraft } from './doorDraft'
 import { drawnPipePath } from './pipeOffset'
 import { itemIconUrl } from '../ui/itemIcons'
@@ -215,6 +217,19 @@ function frame(
   }
 }
 
+/** размерная линия на плане (рисует DimLine.vue) */
+interface Dim {
+  key: string
+  from: Vec2
+  to: Vec2
+  side: Vec2
+  text: string
+  /** сдвиг линии от измеряемого места, px (по умолчанию 6) */
+  offsetPx?: number
+}
+const cm = (m: number) => `${Math.round(m * 100)} см`
+const meters = (m: number) => `${m.toFixed(2)} м`
+
 /** расстояния от краёв проёма до углов стены или соседних проёмов — пока проём ставят или двигают */
 const doorClearances = computed(() => {
   const draft = editor.doorDraft
@@ -230,24 +245,7 @@ const doorClearances = computed(() => {
     const door = doc.value.doors.find((d) => d.id === sel.id)
     if (door) cs = openingClearances(doc.value, door, door.id)
   }
-  return cs.map((c, i) => {
-    const off = mul(c.side, 6 * k.value)
-    const a = add(c.from, off)
-    const b = add(c.to, off)
-    const tick = mul(c.side, 4 * k.value)
-    let angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
-    if (angle > 90) angle -= 180
-    if (angle < -90) angle += 180
-    return {
-      key: i,
-      a,
-      b,
-      ticks: [a, b].map((p) => [sub(p, tick), add(p, tick)]),
-      label: add(lerp(c.from, c.to, 0.5), mul(c.side, 16 * k.value)),
-      angle,
-      text: `${Math.round(c.length * 100)} см`,
-    }
-  })
+  return cs.map((c, i): Dim => ({ key: `door${i}`, ...c, text: cm(c.length) }))
 })
 
 const editRoom = computed(() => floorRooms.value.find((r) => r.id === editor.editRoomId) ?? null)
@@ -318,24 +316,89 @@ const itemPreview = computed(() => {
   return { ...it, ...itemView(it) }
 })
 
+/**
+ * Размерные линии прибора — у превью из палитры и у выделенного:
+ * расстояния от сторон до стен помещения и габарит (ширина — у спинки, глубина — справа;
+ * у переда стоят стрелка и ручка поворота).
+ */
+const itemDims = computed<Dim[]>(() => {
+  const preview = overlay.item
+  const sel = editor.selection
+  let src: { type: string; x: number; y: number; rotation: number; width?: number; depth?: number } | null = null
+  let room: Room | undefined
+  if (preview) {
+    src = { type: preview.type, x: preview.p.x, y: preview.p.y, rotation: 0 }
+    room = roomAt(doc.value, editor.floor, preview.p)
+  } else if (sel?.kind === 'item') {
+    const it = floorItems.value.find((i) => i.id === sel.id)
+    if (it) {
+      src = it
+      room = doc.value.rooms.find((r) => r.id === it.roomId)
+    }
+  }
+  if (!src) return []
+  const { w, d } = itemView(src)
+  const c = { x: src.x, y: src.y }
+  const rot = src.rotation
+  const dims: Dim[] = []
+  // до стен — только внутри помещения (над холстом стены считать не от чего)
+  if (room?.kind === 'room') {
+    itemClearances(room.vertices, c, rot, w, d).forEach((cl, i) =>
+      dims.push({ key: `wall${i}`, ...cl, text: cm(cl.length), offsetPx: 0 }),
+    )
+  }
+  const at = (p: Vec2) => add(c, rotate(p, rot))
+  dims.push({
+    key: 'width',
+    from: at({ x: -w / 2, y: -d / 2 }),
+    to: at({ x: w / 2, y: -d / 2 }),
+    side: rotate({ x: 0, y: -1 }, rot),
+    text: cm(w),
+    offsetPx: 10,
+  })
+  dims.push({
+    key: 'depth',
+    from: at({ x: w / 2, y: -d / 2 }),
+    to: at({ x: w / 2, y: d / 2 }),
+    side: rotate({ x: 1, y: 0 }, rot),
+    text: cm(d),
+    offsetPx: 10,
+  })
+  return dims
+})
+
 // ─── Рисование ───────────────────────────────────────────────────────────
 const drawPreview = computed(() => {
   const ps = editor.drawPoints
   const c = overlay.cursor
   if (editor.mode !== 'drawPolygon' || !ps.length) return null
-  const last = ps[ps.length - 1]
-  return { line: c ? [...ps, c] : ps, last, cursor: c, len: c ? dist(last, c) : 0 }
+  const line = c ? [...ps, c] : ps
+  // размеры — снаружи будущего контура: сторону берём по направлению обхода
+  const outward = line.length >= 3 && signedArea(line) > 0 ? -1 : 1
+  const dims: Dim[] = []
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1]
+    const b = line[i]
+    const len = dist(a, b)
+    if (len < 1e-3) continue
+    dims.push({ key: `seg${i}`, from: a, to: b, side: mul(norm(perp(sub(b, a))), outward), text: meters(len), offsetPx: 10 })
+  }
+  return { line, last: ps[ps.length - 1], cursor: c, dims }
 })
 
 const rectPreview = computed(() => {
   const r = overlay.rect
   if (!r) return null
-  return {
-    x: Math.min(r.a.x, r.b.x),
-    y: Math.min(r.a.y, r.b.y),
-    w: Math.abs(r.b.x - r.a.x),
-    h: Math.abs(r.b.y - r.a.y),
-  }
+  const x = Math.min(r.a.x, r.b.x)
+  const y = Math.min(r.a.y, r.b.y)
+  const w = Math.abs(r.b.x - r.a.x)
+  const h = Math.abs(r.b.y - r.a.y)
+  const dims: Dim[] = []
+  if (w > 1e-3) dims.push({ key: 'w', from: { x, y }, to: { x: x + w, y }, side: { x: 0, y: -1 }, text: meters(w), offsetPx: 10 })
+  if (h > 1e-3) dims.push({ key: 'h', from: { x, y }, to: { x, y: y + h }, side: { x: -1, y: 0 }, text: meters(h), offsetPx: 10 })
+  // площадь — по центру, если помещается на экране
+  const showArea = w * editor.camera.zoom > 70 && h * editor.camera.zoom > 24
+  return { x, y, w, h, dims, area: showArea ? `${(w * h).toFixed(2)} м²` : null }
 })
 
 const marquee = computed(() => {
@@ -720,20 +783,21 @@ const cursorClass = computed(() => {
           :class="i === 0 ? 'draw-start' : 'draw-point'"
           :data-hit="i === 0 ? 'drawStart' : undefined"
         />
-        <text
-          v-if="drawPreview.cursor && drawPreview.len > 0"
-          :x="drawPreview.cursor.x + 10 * k"
-          :y="drawPreview.cursor.y - 10 * k"
-          :font-size="11 * k"
-          class="label"
-        >
-          {{ drawPreview.len.toFixed(2) }} м
-        </text>
+        <DimLine v-for="c in drawPreview.dims" :key="c.key" :from="c.from" :to="c.to" :side="c.side" :text="c.text" :offset-px="c.offsetPx" :k="k" />
       </g>
       <g v-if="rectPreview">
         <rect :x="rectPreview.x" :y="rectPreview.y" :width="rectPreview.w" :height="rectPreview.h" class="draw-rect" />
-        <text :x="rectPreview.x + rectPreview.w / 2" :y="rectPreview.y - 6 * k" :font-size="11 * k" text-anchor="middle" class="label">
-          {{ rectPreview.w.toFixed(2) }} × {{ rectPreview.h.toFixed(2) }} м
+        <DimLine v-for="c in rectPreview.dims" :key="c.key" :from="c.from" :to="c.to" :side="c.side" :text="c.text" :offset-px="c.offsetPx" :k="k" />
+        <text
+          v-if="rectPreview.area"
+          :x="rectPreview.x + rectPreview.w / 2"
+          :y="rectPreview.y + rectPreview.h / 2"
+          :font-size="13 * k"
+          text-anchor="middle"
+          dominant-baseline="central"
+          class="label room-label"
+        >
+          {{ rectPreview.area }}
         </text>
       </g>
 
@@ -759,29 +823,9 @@ const cursorClass = computed(() => {
       </g>
 
       <!-- расстояния от краёв проёма до углов стены -->
-      <g v-if="doorClearances.length" class="clearances">
-        <g v-for="c in doorClearances" :key="c.key">
-          <line :x1="c.a.x" :y1="c.a.y" :x2="c.b.x" :y2="c.b.y" class="clearance" />
-          <line
-            v-for="(t, i) in c.ticks"
-            :key="i"
-            :x1="t[0].x"
-            :y1="t[0].y"
-            :x2="t[1].x"
-            :y2="t[1].y"
-            class="clearance"
-          />
-          <text
-            :transform="`translate(${c.label.x} ${c.label.y}) rotate(${c.angle})`"
-            :font-size="10 * k"
-            text-anchor="middle"
-            dominant-baseline="central"
-            class="label edge-label"
-          >
-            {{ c.text }}
-          </text>
-        </g>
-      </g>
+      <DimLine v-for="c in doorClearances" :key="c.key" :from="c.from" :to="c.to" :side="c.side" :text="c.text" :offset-px="c.offsetPx" :k="k" />
+      <!-- прибор: расстояния до стен и габарит -->
+      <DimLine v-for="c in itemDims" :key="c.key" :from="c.from" :to="c.to" :side="c.side" :text="c.text" :offset-px="c.offsetPx" :k="k" />
 
       <!-- превью прибора с габаритами -->
       <g v-if="itemPreview" :transform="`translate(${itemPreview.p.x} ${itemPreview.p.y})`" class="item-preview">
@@ -801,17 +845,6 @@ const cursorClass = computed(() => {
           :mask="`url(#item-icon-${itemPreview.type})`"
           class="item-icon"
         />
-        <text :y="-itemPreview.d / 2 - 6 * k" :font-size="10 * k" text-anchor="middle" class="label">
-          {{ itemPreview.w.toFixed(2) }} м
-        </text>
-        <text
-          :transform="`translate(${itemPreview.w / 2 + 6 * k} 0) rotate(90)`"
-          :font-size="10 * k"
-          text-anchor="middle"
-          class="label"
-        >
-          {{ itemPreview.d.toFixed(2) }} м
-        </text>
       </g>
     </svg>
 
@@ -1094,12 +1127,6 @@ const cursorClass = computed(() => {
 }
 .edge-label {
   fill: var(--text-secondary);
-}
-.clearance {
-  stroke: var(--text-secondary);
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
-  pointer-events: none;
 }
 .edge-hit {
   stroke: transparent;
