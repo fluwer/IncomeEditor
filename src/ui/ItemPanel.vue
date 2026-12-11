@@ -315,10 +315,9 @@ const isPipeEdit = computed(() => editor.pipeEditItemId === props.itemId)
       </label>
     </template>
 
-    <div v-if="hasPipes" class="buttons">
-      <!-- трассы правятся только на плане (2D) -->
+    <!-- трассы правятся только на плане (2D): правка, сброс, направление спуска -->
+    <div v-if="hasPipes && editor.view === '2d'" class="buttons">
       <KeyButton
-        v-if="editor.view === '2d'"
         :label="isPipeEdit ? 'Зафиксировать трассы' : 'Редактировать трассы'"
         :icon="isPipeEdit ? 'pi pi-lock' : 'pi pi-pencil'"
         :action="isPipeEdit ? 'apply' : 'edit'"
