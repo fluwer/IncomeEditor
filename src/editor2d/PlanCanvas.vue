@@ -1229,17 +1229,18 @@ const cursorClass = computed(() => {
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
+/* по центру свободной области: слева и справа сцену закрывают панели (--free-left/right из App.vue) */
 .hint {
   position: absolute;
   top: 10px;
-  left: 50%;
+  left: calc(var(--free-left, 0px) + (100% - var(--free-left, 0px) - var(--free-right, 0px)) / 2);
   transform: translateX(-50%);
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px 12px;
   align-items: center;
-  max-width: calc(100% - 40px);
+  max-width: calc(100% - var(--free-left, 0px) - var(--free-right, 0px) - 40px);
   padding: 8px 12px;
 }
 .hint-text {

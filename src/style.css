@@ -471,4 +471,17 @@ p {
   --item-inlet: var(--water-cold);
   --item-hot: var(--water-hot);
   --item-recirc: var(--data-orange);
+
+  /* «Стекло»: панели лежат поверх сцены — карточки полупрозрачные с размытием фона */
+  --glass-bg: color-mix(in srgb, var(--surface-dark) 72%, transparent);
+  --glass-bg-strong: color-mix(in srgb, var(--surface-darkest) 80%, transparent);
+  --glass-blur: blur(12px);
+}
+
+/* без размытия полупрозрачный фон хуже читается — делаем плотнее */
+@supports not (backdrop-filter: blur(1px)) {
+  :root {
+    --glass-bg: color-mix(in srgb, var(--surface-dark) 92%, transparent);
+    --glass-bg-strong: color-mix(in srgb, var(--surface-darkest) 92%, transparent);
+  }
 }

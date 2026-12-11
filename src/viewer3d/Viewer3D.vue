@@ -27,6 +27,7 @@ const selectedItem = () => (editor.selection?.kind === 'item' ? editor.selection
 onMounted(() => {
   scene = new Scene3D(host.value!, (id) => editor.select(id ? { kind: 'item', id } : null))
   scene.setSelection(selectedItem())
+  scene.setInsets(editor.stageInsets.left, editor.stageInsets.right)
   // вернулись из 2D к тому же проекту и этажу — камера там, где её оставили
   const saved = editor.camera3d
   if (saved && saved.projectId === project.doc.id && saved.floor === editor.floor) scene.setView(saved)
@@ -41,6 +42,11 @@ onBeforeUnmount(() => {
 
 watch(() => project.doc, rebuild, { deep: true })
 watch(selectedItem, (id) => scene?.setSelection(id))
+// панели поверх сцены: центр проекции — в свободной области между ними
+watch(
+  () => [editor.stageInsets.left, editor.stageInsets.right] as const,
+  ([l, r]) => scene?.setInsets(l, r),
+)
 watch(() => [editor.floor, editor.seeOnlyCurrentFloor, editor.wallCutaway], rebuild)
 watch(
   () => editor.floor,
@@ -62,7 +68,9 @@ watch(
 }
 .help {
   position: absolute;
-  left: 10px;
+  /* правее левых панелей, которые лежат поверх сцены */
+  left: calc(var(--free-left, 0px) + 10px);
+  right: calc(var(--free-right, 0px) + 10px);
   top: 10px;
   color: var(--text-muted);
   font-size: var(--font-size-xs);

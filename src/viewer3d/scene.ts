@@ -330,6 +330,24 @@ export class Scene3D {
     this.renderer.setSize(w, h)
     this.composer?.setSize(w, h)
     this.camera.aspect = w / h
+    this.applyViewOffset()
+  }
+
+  /** отступы свободной области сцены (панели лежат поверх неё), px */
+  private insets = { left: 0, right: 0 }
+
+  setInsets(left: number, right: number) {
+    this.insets = { left, right }
+    this.applyViewOffset()
+  }
+
+  /** центр проекции — в середине свободной области, а не под панелью: туда же кадрируется этаж */
+  private applyViewOffset() {
+    const w = this.host.clientWidth || 1
+    const h = this.host.clientHeight || 1
+    const shift = (this.insets.left - this.insets.right) / 2
+    if (Math.abs(shift) < 0.5) this.camera.clearViewOffset()
+    else this.camera.setViewOffset(w, h, -shift, 0, w, h)
     this.camera.updateProjectionMatrix()
   }
 

@@ -123,6 +123,8 @@ export const useEditorStore = defineStore('editor', () => {
   )
   /** 2D-камера: центр в метрах и масштаб в пикселях на метр */
   const camera = reactive({ x: 0, y: 0, zoom: 60 })
+  /** панели лежат поверх сцены: отступы свободной области от левого и правого края сцены, px */
+  const stageInsets = reactive({ left: 0, right: 0 })
 
   function select(sel: Selection): void {
     selection.value = sel
@@ -193,6 +195,7 @@ export const useEditorStore = defineStore('editor', () => {
     wallCutaway,
     snap,
     camera,
+    stageInsets,
     select,
     resetModes,
     setFloor,

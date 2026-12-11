@@ -105,34 +105,41 @@ const stubs = [
 </template>
 
 <style scoped>
+/* палитра лежит поверх сцены: своего фона нет, «стеклянные» только заголовок, плитки и кнопки;
+   в промежутки между ними клики проходят в сцену */
 .palette {
   width: 256px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
+  gap: 8px;
   min-height: 0;
-  background: var(--surface-dark);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-inset-glow);
-  overflow: hidden;
 }
 .palette-head {
-  padding: 12px 14px 10px;
+  padding: 10px 14px;
   font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-inset-glow);
 }
-.palette-body {
+.palette .palette-body {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px;
   overflow-y: auto;
+  scrollbar-width: none;
+  pointer-events: none;
 }
+.palette-body > * {
+  pointer-events: auto;
+}
+/* подпись секции прямо над сценой — с тенью, чтобы читалась на светлых стенах */
 .section-label {
   margin-top: 4px;
   font-size: var(--font-size-xs);
@@ -140,11 +147,15 @@ const stubs = [
   letter-spacing: 0.4px;
   text-transform: uppercase;
   color: var(--text-secondary);
+  text-shadow:
+    0 0 3px var(--surface-darkest),
+    0 1px 2px var(--surface-darkest);
 }
-.tiles {
+.palette-body > .tiles {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
+  pointer-events: none;
 }
 .tile {
   display: flex;
@@ -152,7 +163,9 @@ const stubs = [
   align-items: center;
   gap: 6px;
   padding: 10px 4px 8px;
-  background: var(--surface-darkest);
+  pointer-events: auto;
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-field);
   font-size: var(--font-size-xs);
@@ -173,7 +186,7 @@ const stubs = [
   opacity: 0.45;
   cursor: not-allowed;
   border-color: var(--border-subtle);
-  background: var(--surface-darkest);
+  background: var(--glass-bg-strong);
   color: var(--text-secondary);
 }
 .tile-mark {

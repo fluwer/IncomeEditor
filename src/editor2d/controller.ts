@@ -870,17 +870,21 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     raf = pressed.size ? requestAnimationFrame(panFrame) : 0
   }
 
-  /** показать весь этаж */
+  /** показать весь этаж — в свободной области между панелями, которые лежат поверх плана */
   function fitFloor() {
     const rooms = roomsOnFloor(doc(), editor.floor)
     const rect = svg.value?.getBoundingClientRect()
     if (!rooms.length || !rect) return
+    const { left, right } = editor.stageInsets
+    const freeW = Math.max(100, rect.width - left - right)
     const b = bbox(rooms.flatMap((r) => r.vertices))
-    editor.camera.x = (b.minX + b.maxX) / 2
-    editor.camera.y = (b.minY + b.maxY) / 2
     const w = Math.max(1, b.maxX - b.minX)
     const h = Math.max(1, b.maxY - b.minY)
-    editor.camera.zoom = Math.min(2000, Math.max(5, 0.8 * Math.min(rect.width / w, rect.height / h)))
+    const zoom = Math.min(2000, Math.max(5, 0.8 * Math.min(freeW / w, rect.height / h)))
+    editor.camera.zoom = zoom
+    // центр камеры — середина svg; сдвигаем, чтобы середина этажа пришлась на середину свободной области
+    editor.camera.x = (b.minX + b.maxX) / 2 - (left - right) / 2 / zoom
+    editor.camera.y = (b.minY + b.maxY) / 2
   }
 
   onMounted(() => {

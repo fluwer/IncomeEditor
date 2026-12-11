@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
 import Toast from 'primevue/toast'
 import { useToast } from 'primevue/usetoast'
 import { clearDraft, stashDraft, takeDraft } from './api/draftBuffer'
@@ -116,6 +116,26 @@ function flush() {
 window.addEventListener('pagehide', flush)
 document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush())
 
+// ─── Свободная область сцены ─────────────────────────────────────────────
+// Сцена лежит под панелями; отступы свободной области между ними нужны, чтобы вписывать
+// план (2D), центрировать 3D-камеру и подсказки там, где их не закрывают панели.
+const stage = ref<HTMLDivElement | null>(null)
+const free = ref<HTMLDivElement | null>(null)
+function measureFree() {
+  const s = stage.value?.getBoundingClientRect()
+  const f = free.value?.getBoundingClientRect()
+  if (!s || !f || !s.width) return
+  editor.stageInsets.left = Math.max(0, Math.round(f.left - s.left))
+  editor.stageInsets.right = Math.max(0, Math.round(s.right - f.right))
+}
+const freeObserver = new ResizeObserver(measureFree)
+watch([stage, free], ([s, f], [oldS, oldF]) => {
+  for (const el of [oldS, oldF]) if (el) freeObserver.unobserve(el)
+  for (const el of [s, f]) if (el) freeObserver.observe(el)
+  // сразу, не дожидаясь первого срабатывания наблюдателя
+  void nextTick(measureFree)
+})
+
 onMounted(() => {
   const params = new URLSearchParams(location.search || location.hash.replace(/^#/, ''))
   const id = params.get('project_id') ?? params.get('projectId')
@@ -128,12 +148,18 @@ onMounted(() => {
     <StartScreen v-if="!opened" @open="openProject" @create="createProject" />
     <template v-else>
       <TopBar @menu="onMenu" />
-      <div class="editor-body">
-        <SectionRail />
-        <Palette v-if="!editor.paletteCollapsed" @plan-loaded="canvas?.fitFloor()" />
-        <div class="stage">
+      <!-- сцена на всю ширину, панели поверх неё; свободная область между ними — .stage-free -->
+      <div
+        class="editor-body"
+        :style="{ '--free-left': `${editor.stageInsets.left}px`, '--free-right': `${editor.stageInsets.right}px` }"
+      >
+        <div ref="stage" class="stage">
           <PlanCanvas v-if="editor.view === '2d'" ref="canvas" />
           <Viewer3D v-else />
+        </div>
+        <SectionRail />
+        <Palette v-if="!editor.paletteCollapsed" @plan-loaded="canvas?.fitFloor()" />
+        <div ref="free" class="stage-free">
           <StatusBar @fit="canvas?.fitFloor()" />
         </div>
         <aside class="props">
@@ -163,19 +189,33 @@ body,
   flex-direction: column;
 }
 .editor-body {
+  position: relative;
   flex: 1;
   display: flex;
   gap: 8px;
   min-height: 0;
   padding: 8px 10px;
 }
+/* сцена под всеми панелями: им прозрачная подложка, ей — всё место */
 .stage {
-  position: relative;
-  flex: 1;
-  min-width: 0;
+  position: absolute;
+  inset: 8px 10px;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
+}
+/* колонки поверх сцены: пустые места пропускают клики в сцену, содержимое — нет */
+.editor-body > :not(.stage) {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+.editor-body > :not(.stage) > * {
+  pointer-events: auto;
+}
+.stage-free {
+  flex: 1;
+  min-width: 0;
 }
 .props {
   width: 300px;
@@ -184,6 +224,8 @@ body,
   flex-direction: column;
   gap: 8px;
   overflow-y: auto;
+  /* полоса прокрутки над сценой не нужна — колонка листается колесом над карточками */
+  scrollbar-width: none;
 }
 
 /* Панель свойств: карточка CRM, заголовок секции — как подписи секций в редакторе сметы */
@@ -192,7 +234,8 @@ body,
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  background: var(--surface-dark);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-inset-glow);

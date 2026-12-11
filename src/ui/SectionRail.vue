@@ -55,24 +55,23 @@ function choose(s: Section) {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 8px 0;
-  background: var(--surface-dark);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-inset-glow);
+  /* полоса лежит поверх сцены: своего фона нет, «стеклянные» только кнопки разделов */
   overflow-y: auto;
+  scrollbar-width: none;
 }
 .rail-item {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
-  border: 0;
-  border-radius: var(--radius-field);
-  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-inset-glow);
   color: var(--text-secondary);
   cursor: pointer;
   transition:
@@ -92,7 +91,7 @@ function choose(s: Section) {
 .rail-item--open::before {
   content: '';
   position: absolute;
-  left: -7px;
+  left: -6px;
   top: 8px;
   bottom: 8px;
   width: 3px;
