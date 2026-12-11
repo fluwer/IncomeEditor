@@ -346,7 +346,19 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       return
     } else if (hit?.kind === 'plan') {
       editor.select({ kind: 'plan', floor: hit.floor })
-      options.push({ label: 'Удалить план', icon: 'pi pi-trash', danger: true, action: () => deletePlan(hit.floor) })
+      options.push(
+        {
+          label: 'Скопировать план',
+          icon: 'pi pi-copy',
+          action: () => {
+            const plan = doc().floors[hit.floor].plan
+            if (!plan) return
+            editor.clipboardPlan = { plan: JSON.parse(JSON.stringify(plan)), floor: hit.floor, projectId: doc().id }
+            notify.success('План скопирован — вставьте его на другом этаже')
+          },
+        },
+        { label: 'Удалить план', icon: 'pi pi-trash', danger: true, action: () => deletePlan(hit.floor) },
+      )
     } else {
       const clip = editor.clipboardOutline
       if (clip && !outlineOf(doc(), floor)) {
@@ -357,6 +369,14 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
             const room = project.run((d) => cmd.pasteOutline(d, floor, clip))
             if (room) editor.select({ kind: 'room', id: room.id })
           },
+        })
+      }
+      const planClip = editor.clipboardPlan
+      if (planClip && planClip.projectId === doc().id && project.assets[planClip.plan.assetId] && !doc().floors[floor].plan) {
+        options.push({
+          label: `Вставить план с этажа ${planClip.floor}`,
+          icon: 'pi pi-clipboard',
+          action: () => project.run((d) => cmd.pasteFloorPlan(d, floor, planClip.plan)),
         })
       }
       if (!options.length) return

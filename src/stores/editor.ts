@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import { reactive, ref, watch } from 'vue'
 import type { DoorPlacement } from '../core/geometry/doors'
-import type { Id, OpeningKind, Room, Vec2 } from '../core/model'
+import type { Id, OpeningKind, PlanImage, Room, Vec2 } from '../core/model'
+import type { CameraView } from '../viewer3d/scene'
 
 export type Tool = 'select' | 'multiselect' | 'move'
 export type Mode = 'idle' | 'drawPolygon' | 'drawRect' | 'editRoom'
@@ -68,6 +69,10 @@ export const useEditorStore = defineStore('editor', () => {
   const drawPoints = ref<Vec2[]>([])
   const placing = ref<Placing>(null)
   const clipboardOutline = ref<Room | null>(null)
+  /** скопированная картинка плана этажа — вставляется на другой этаж того же проекта */
+  const clipboardPlan = ref<{ plan: PlanImage; floor: number; projectId: Id } | null>(null)
+  /** камера 3D: сохраняется при уходе в 2D и восстанавливается, если проект и этаж те же */
+  const camera3d = ref<(CameraView & { projectId: Id; floor: number }) | null>(null)
   const doorDraft = ref<DoorDraft | null>(null)
 
   /** roomNames — названия и площади помещений (и подписи приборов), roomSizes — длины стен */
@@ -139,6 +144,8 @@ export const useEditorStore = defineStore('editor', () => {
     drawPoints,
     placing,
     clipboardOutline,
+    clipboardPlan,
+    camera3d,
     doorDraft,
     layers,
     seeOnlyCurrentFloor,

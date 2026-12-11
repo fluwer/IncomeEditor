@@ -10,9 +10,9 @@ import { openingBands } from '../core/geometry/openings'
 import { offsetPolyline } from '../core/geometry/polyline'
 import { add, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
 import { cutawayWalls, farOutlineEdges, wallPolygons, type PolygonWithHoles } from '../core/geometry/walls'
-import type { Door, Item, ProjectDoc, Vec2 } from '../core/model'
+import type { Door, Item, Pipe, ProjectDoc, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor } from '../core/pipes/routing'
-import { floorElevation, outlineOf, roomsOnFloor } from '../core/queries'
+import { findItem, floorElevation, outlineOf, roomsOnFloor } from '../core/queries'
 import { readToken } from '../ui/tokens'
 import { fitScale, loadModel } from './models'
 
@@ -25,8 +25,44 @@ export interface BuildOptions {
 
 /** цвет из токена style.css (материалам three.js var() недоступен) */
 const tokenColor = (name: string) => new THREE.Color(readToken(name))
-const PIPE_RADIUS = 0.02
 const SLAB = 0.02
+/** диаметр трубы по умолчанию, мм */
+const DEFAULT_PIPE_DIAMETER = 20
+/** разнос холодной, горячей и рециркуляции в пучке, м */
+const PIPE_SPACING = 0.03
+/** WASD: скорость — доля расстояния до цели в секунду, в пределах, м/с */
+const MOVE_RATE = 0.8
+const MOVE_MIN = 1
+const MOVE_MAX = 20
+const MOVE_FAST = 3
+
+/** положение камеры 3D: переживает переход в 2D (хранится в сторе редактора) */
+export interface CameraView {
+  position: [number, number, number]
+  target: [number, number, number]
+}
+
+/** радиус трубы, м: реальный диаметр подводки из прибора-источника (16 или 20 мм) */
+function pipeRadius(doc: ProjectDoc, pipe: Pipe): number {
+  const d = findItem(doc, pipe.from)?.diameters[pipe.kind] ?? DEFAULT_PIPE_DIAMETER
+  return d / 2000
+}
+
+const MOVE_KEYS: Record<string, [number, number]> = {
+  KeyW: [0, 1],
+  ArrowUp: [0, 1],
+  KeyS: [0, -1],
+  ArrowDown: [0, -1],
+  KeyA: [-1, 0],
+  ArrowLeft: [-1, 0],
+  KeyD: [1, 0],
+  ArrowRight: [1, 0],
+}
+
+function isTyping(e: KeyboardEvent): boolean {
+  const t = e.target as HTMLElement | null
+  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
+}
 /** высота обрезанных стен в режиме «Высота стен с обрезкой», м */
 const CUTAWAY_HEIGHT = 0.3
 
@@ -53,6 +89,10 @@ export class Scene3D {
   /** набор дальних рёбер, по которому построены стены; меняется — стены пересобираются */
   private cutawaySig = ''
   private viewChanged = false
+  /** нажатые клавиши перемещения (WASD, стрелки) */
+  private pressed = new Set<string>()
+  private fast = false
+  private lastFrame = performance.now()
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
@@ -85,7 +125,13 @@ export class Scene3D {
     this.ro = new ResizeObserver(() => this.resize())
     this.ro.observe(host)
     this.resize()
+    window.addEventListener('keydown', this.onKeyDown)
+    window.addEventListener('keyup', this.onKeyUp)
+    window.addEventListener('blur', this.onBlur)
     const loop = () => {
+      const now = performance.now()
+      this.move(Math.min(0.1, (now - this.lastFrame) / 1000))
+      this.lastFrame = now
       this.controls.update()
       if (this.viewChanged) {
         this.viewChanged = false
@@ -95,6 +141,58 @@ export class Scene3D {
       this.raf = requestAnimationFrame(loop)
     }
     loop()
+  }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    this.fast = e.shiftKey
+    if (!(e.code in MOVE_KEYS) || isTyping(e) || e.ctrlKey || e.altKey || e.metaKey) return
+    e.preventDefault()
+    this.pressed.add(e.code)
+  }
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.fast = e.shiftKey
+    this.pressed.delete(e.code)
+  }
+
+  /** окно потеряло фокус — keyup не придёт, иначе камера уедет сама */
+  private onBlur = () => this.pressed.clear()
+
+  /** WASD: камера и точка вращения сдвигаются вместе по горизонтали — ракурс тот же */
+  private move(dt: number) {
+    if (!this.pressed.size) return
+    let fwd = 0
+    let side = 0
+    for (const code of this.pressed) {
+      side += MOVE_KEYS[code][0]
+      fwd += MOVE_KEYS[code][1]
+    }
+    if (!fwd && !side) return
+    const look = this.controls.target.clone().sub(this.camera.position)
+    const forward = new THREE.Vector3(look.x, 0, look.z)
+    if (forward.lengthSq() < 1e-9) return
+    forward.normalize()
+    const right = new THREE.Vector3(-forward.z, 0, forward.x)
+    const speed = Math.min(MOVE_MAX, Math.max(MOVE_MIN, look.length() * MOVE_RATE)) * (this.fast ? MOVE_FAST : 1)
+    const step = forward.multiplyScalar(fwd).add(right.multiplyScalar(side)).normalize().multiplyScalar(speed * dt)
+    this.camera.position.add(step)
+    this.controls.target.add(step)
+    this.viewChanged = true
+  }
+
+  getView(): CameraView {
+    const p = this.camera.position
+    const t = this.controls.target
+    return { position: [p.x, p.y, p.z], target: [t.x, t.y, t.z] }
+  }
+
+  /** поставить сохранённую камеру; первая сборка сцены после этого не перекадрирует этаж */
+  setView(view: CameraView) {
+    this.camera.position.set(...view.position)
+    this.controls.target.set(...view.target)
+    this.controls.update()
+    this.framed = true
+    this.viewChanged = true
   }
 
   private resize() {
@@ -279,7 +377,8 @@ export class Scene3D {
       if (!ends || runFloor === null || !visible.has(ends.from.floor) || !visible.has(ends.to.floor)) continue
       const runY = floorElevation(doc, runFloor) + SLAB + 0.03
       // трубы одного прибора идут рядком: параллельный сдвиг трассы, на поворотах вложены друг в друга
-      const offset = { cold: -0.04, hot: 0, recirc: 0.04 }[pipe.kind]
+      const offset = { cold: -PIPE_SPACING, hot: 0, recirc: PIPE_SPACING }[pipe.kind]
+      const radius = pipeRadius(doc, pipe)
       const path = offsetPolyline(pipePath(doc, pipe), offset)
       const pts: THREE.Vector3[] = []
       const fromY = floorElevation(doc, ends.from.floor) + ends.from.heightCm / 100
@@ -294,14 +393,14 @@ export class Scene3D {
         const b = pts[i]
         const len = a.distanceTo(b)
         if (len < 1e-4) continue
-        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(PIPE_RADIUS, PIPE_RADIUS, len, 10), mat)
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 10), mat)
         cyl.position.copy(a).add(b).multiplyScalar(0.5)
         cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize())
         this.content.add(cyl)
       }
       // колена на изгибах: закрывают стык двух цилиндров
       for (let i = 1; i < pts.length - 1; i++) {
-        const elbow = new THREE.Mesh(new THREE.SphereGeometry(PIPE_RADIUS, 10, 8), mat)
+        const elbow = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 8), mat)
         elbow.position.copy(pts[i])
         this.content.add(elbow)
       }
@@ -324,6 +423,9 @@ export class Scene3D {
 
   dispose() {
     cancelAnimationFrame(this.raf)
+    window.removeEventListener('keydown', this.onKeyDown)
+    window.removeEventListener('keyup', this.onKeyUp)
+    window.removeEventListener('blur', this.onBlur)
     this.ro.disconnect()
     this.controls.dispose()
     disposeTree(this.scene)

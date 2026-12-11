@@ -110,6 +110,34 @@ describe('комнаты', () => {
     expect(plan.metersPerPixel).toBeCloseTo(0.008)
     expect(plan.heightPx * plan.metersPerPixel * plan.scaleY).toBeCloseTo(5.4)
   })
+
+  it('картинка плана копируется на другой этаж с калибровкой, копия независима', () => {
+    const doc = createEmptyProject('p', 'Тест')
+    doc.floors[1].plan = {
+      assetId: 'img',
+      name: 'План',
+      visible: true,
+      widthPx: 1000,
+      heightPx: 600,
+      metersPerPixel: 0.008,
+      scaleY: 1.1,
+      x: 2,
+      y: -1,
+      rotation: 15,
+      opacity: 0.35,
+      calibrated: true,
+    }
+    const source = doc.floors[1].plan
+    cmd.pasteFloorPlan(doc, 2, source)
+    const copy = doc.floors[2].plan!
+    expect(copy).toEqual(source)
+    copy.opacity = 0.8
+    copy.x = 5
+    expect(source.opacity).toBe(0.35)
+    expect(source.x).toBe(2)
+    // на этаж с планом не вставляется
+    expect(() => cmd.pasteFloorPlan(doc, 1, copy)).toThrow()
+  })
 })
 
 describe('проёмы', () => {

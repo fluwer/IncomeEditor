@@ -16,7 +16,19 @@ import {
 import { openingHeightsError } from './geometry/openings'
 import { ensureClockwise, area } from './geometry/polygon'
 import { newId } from './ids'
-import { WATER_KINDS, type Door, type Id, type Item, type OpeningKind, type Pipe, type ProjectDoc, type Room, type Vec2, type WaterKind } from './model'
+import {
+  WATER_KINDS,
+  type Door,
+  type Id,
+  type Item,
+  type OpeningKind,
+  type Pipe,
+  type PlanImage,
+  type ProjectDoc,
+  type Room,
+  type Vec2,
+  type WaterKind,
+} from './model'
 import { autoRoute } from './pipes/routing'
 import {
   findItem,
@@ -159,6 +171,16 @@ export function pasteOutline(doc: ProjectDoc, floor: number, source: Room): Room
   }
   doc.rooms.push(room)
   return room
+}
+
+/**
+ * Картинку плана можно скопировать на другой этаж: та же картинка (assetId), положение,
+ * поворот и калибровка. Картинка общая — удаление плана с одного этажа её у другого не забирает.
+ */
+export function pasteFloorPlan(doc: ProjectDoc, floor: number, source: PlanImage): void {
+  const f = doc.floors[floor] ?? fail('Этаж не найден')
+  if (f.plan) fail('На этаже уже есть план — удалите его, чтобы вставить другой')
+  f.plan = clone(source)
 }
 
 // ─── Масштаб ───────────────────────────────────────────────────────────────

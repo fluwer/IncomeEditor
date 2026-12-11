@@ -23,10 +23,14 @@ function rebuild() {
 
 onMounted(() => {
   scene = new Scene3D(host.value!)
+  // вернулись из 2D к тому же проекту и этажу — камера там, где её оставили
+  const saved = editor.camera3d
+  if (saved && saved.projectId === project.doc.id && saved.floor === editor.floor) scene.setView(saved)
   rebuild()
 })
 onBeforeUnmount(() => {
   cancelAnimationFrame(pending)
+  if (scene) editor.camera3d = { ...scene.getView(), projectId: project.doc.id, floor: editor.floor }
   scene?.dispose()
   scene = null
 })
@@ -41,7 +45,7 @@ watch(
 
 <template>
   <div ref="host" class="host">
-    <div class="help">ЛКМ — вращение, ПКМ — сдвиг, колесо — масштаб</div>
+    <div class="help">ЛКМ — вращение, ПКМ — сдвиг, колесо — масштаб, WASD — перемещение (Shift — быстрее)</div>
   </div>
 </template>
 

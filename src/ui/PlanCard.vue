@@ -4,7 +4,9 @@ import Button from 'primevue/button'
 import Slider from 'primevue/slider'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
+import * as cmd from '../core/commands'
 import { liveEdit } from './liveEdit'
+import { notify } from './notify'
 import { importPlan } from './planImport'
 
 /**
@@ -54,18 +56,43 @@ function remove() {
   })
   if (editor.selection?.kind === 'plan') editor.select(null)
 }
+
+/** скопировать картинку плана — вставляется на другом этаже этого же проекта */
+function copy() {
+  if (!plan.value) return
+  editor.clipboardPlan = { plan: JSON.parse(JSON.stringify(plan.value)), floor: editor.floor, projectId: project.doc.id }
+  notify.success('План скопирован — вставьте его на другом этаже')
+}
+
+/** что можно вставить на этот этаж: буфер из этого проекта, картинка на месте */
+const pasteSource = computed(() => {
+  const clip = editor.clipboardPlan
+  if (!clip || clip.projectId !== project.doc.id || !project.assets[clip.plan.assetId]) return null
+  return clip
+})
+
+function paste() {
+  const clip = pasteSource.value
+  if (!clip) return
+  const f = editor.floor
+  project.run((d) => cmd.pasteFloorPlan(d, f, clip.plan))
+  emit('loaded')
+}
 </script>
 
 <template>
-  <Button
-    v-if="!plan"
-    label="Загрузить план"
-    icon="pi pi-image"
-    severity="secondary"
-    size="small"
-    fluid
-    @click="load"
-  />
+  <template v-if="!plan">
+    <Button label="Загрузить план" icon="pi pi-image" severity="secondary" size="small" fluid @click="load" />
+    <Button
+      v-if="pasteSource"
+      :label="`Вставить план с этажа ${pasteSource.floor}`"
+      icon="pi pi-clipboard"
+      severity="secondary"
+      size="small"
+      fluid
+      @click="paste"
+    />
+  </template>
 
   <div v-else class="plan-card v2-nested" :class="{ 'plan-card--hidden': !plan.visible, 'plan-card--on': isSelected }">
     <div class="head">
@@ -120,6 +147,14 @@ function remove() {
         size="small"
         aria-label="Заменить план"
         @click="load"
+      />
+      <Button
+        v-tooltip.top="'Скопировать план на другой этаж'"
+        icon="pi pi-copy"
+        severity="secondary"
+        size="small"
+        aria-label="Скопировать план"
+        @click="copy"
       />
       <Button
         v-tooltip.top="'Удалить план'"
