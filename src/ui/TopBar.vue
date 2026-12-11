@@ -85,6 +85,7 @@ const fullscreenLabel = computed(() =>
       </button>
 
       <SelectButton
+        v-tooltip.bottom="withKey('Переключить 2D / 3D', 'toggleView')"
         :model-value="editor.view"
         :options="viewOptions"
         option-label="label"

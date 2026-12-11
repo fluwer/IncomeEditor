@@ -17,6 +17,7 @@ export const HOTKEYS = {
   rotateCw: 'R',
   rotateCcw: 'Shift+R',
   edit: 'E',
+  toggleView: 'Tab',
 } as const
 
 export type HotkeyAction = keyof typeof HOTKEYS

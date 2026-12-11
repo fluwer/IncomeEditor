@@ -15,6 +15,7 @@ import FloorPanel from './ui/FloorPanel.vue'
 import { bindToast, notify } from './ui/notify'
 import Overlays from './ui/Overlays.vue'
 import Palette from './ui/Palette.vue'
+import { promptState } from './ui/services'
 import SectionRail from './ui/SectionRail.vue'
 import SelectionPanel from './ui/SelectionPanel.vue'
 import StartScreen from './ui/StartScreen.vue'
@@ -114,6 +115,20 @@ function flush() {
   void save()
 }
 window.addEventListener('pagehide', flush)
+
+// Tab — переключение 2D / 3D. Общий обработчик: клавиши холста работают только в 2D, WASD — только в 3D
+window.addEventListener('keydown', (e) => {
+  if (!opened.value || e.code !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
+  const t = e.target as HTMLElement | null
+  // в полях Tab по-прежнему переходит к следующему полю
+  if (t && (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || t.isContentEditable)) return
+  // открыт диалог или всплывающее окно — Tab нужен им
+  if (promptState.open || document.querySelector('.p-dialog-mask, .p-popover')) return
+  // незавершённое действие (рисование, правка контура, черновик проёма, расстановка) смена вида сбросила бы
+  if (editor.mode !== 'idle' || editor.doorDraft || editor.placing) return
+  e.preventDefault()
+  editor.setView(editor.view === '2d' ? '3d' : '2d')
+})
 document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush())
 
 // ─── Свободная область сцены ─────────────────────────────────────────────
