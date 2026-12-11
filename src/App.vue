@@ -135,6 +135,8 @@ watch([stage, free], ([s, f], [oldS, oldF]) => {
   // сразу, не дожидаясь первого срабатывания наблюдателя
   void nextTick(measureFree)
 })
+// панели слева появились или исчезли (2D/3D, свёрнутая палитра) — пересчитать, не дожидаясь наблюдателя
+watch([() => editor.view, () => editor.paletteCollapsed], () => void nextTick(measureFree))
 
 onMounted(() => {
   const params = new URLSearchParams(location.search || location.hash.replace(/^#/, ''))
@@ -157,8 +159,11 @@ onMounted(() => {
           <PlanCanvas v-if="editor.view === '2d'" ref="canvas" />
           <Viewer3D v-else />
         </div>
-        <SectionRail />
-        <Palette v-if="!editor.paletteCollapsed" @plan-loaded="canvas?.fitFloor()" />
+        <!-- разделы и палитра — разметка и расстановка, они только на плане (2D) -->
+        <template v-if="editor.view === '2d'">
+          <SectionRail />
+          <Palette v-if="!editor.paletteCollapsed" @plan-loaded="canvas?.fitFloor()" />
+        </template>
         <div ref="free" class="stage-free">
           <StatusBar @fit="canvas?.fitFloor()" />
         </div>
