@@ -21,8 +21,12 @@ function rebuild() {
   )
 }
 
+/** выбранный прибор — общий с 2D: обводка в 3D и панель свойств справа */
+const selectedItem = () => (editor.selection?.kind === 'item' ? editor.selection.id : null)
+
 onMounted(() => {
-  scene = new Scene3D(host.value!)
+  scene = new Scene3D(host.value!, (id) => editor.select(id ? { kind: 'item', id } : null))
+  scene.setSelection(selectedItem())
   // вернулись из 2D к тому же проекту и этажу — камера там, где её оставили
   const saved = editor.camera3d
   if (saved && saved.projectId === project.doc.id && saved.floor === editor.floor) scene.setView(saved)
@@ -36,6 +40,7 @@ onBeforeUnmount(() => {
 })
 
 watch(() => project.doc, rebuild, { deep: true })
+watch(selectedItem, (id) => scene?.setSelection(id))
 watch(() => [editor.floor, editor.seeOnlyCurrentFloor, editor.wallCutaway], rebuild)
 watch(
   () => editor.floor,
@@ -45,7 +50,7 @@ watch(
 
 <template>
   <div ref="host" class="host">
-    <div class="help">ЛКМ — вращение, ПКМ — сдвиг, колесо — масштаб, WASD — перемещение (Shift — быстрее)</div>
+    <div class="help">ЛКМ — вращение, ПКМ — сдвиг, колесо — масштаб, WASD — перемещение (Shift — быстрее), клик по прибору — его трубы</div>
   </div>
 </template>
 

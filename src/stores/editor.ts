@@ -166,7 +166,8 @@ export const useEditorStore = defineStore('editor', () => {
 
   function setView(v: '2d' | '3d'): void {
     resetModes()
-    select(null)
+    // выбранный прибор переживает смену вида: выбрал в 2D — в 3D он обведён, его трубы подсвечены
+    if (selection.value?.kind !== 'item') select(null)
     view.value = v
   }
 

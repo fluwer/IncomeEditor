@@ -3,6 +3,10 @@
 
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { OutlinePass } from 'three/examples/jsm/postprocessing/OutlinePass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { catalogEntry, MODEL_ROTATION, WATER_KIND_COLOR } from '../core/catalog'
 import { bbox } from '../core/geometry/polygon'
 import { doorGeometry, edgeIndex } from '../core/geometry/doors'
@@ -59,6 +63,22 @@ const MOVE_KEYS: Record<string, [number, number]> = {
   ArrowRight: [1, 0],
 }
 
+/** клик, а не поворот камеры: указатель сместился меньше, px */
+const CLICK_SLOP_PX = 5
+/** период пульсации свечения труб выбранного прибора, мс */
+const PIPE_PULSE_MS = 1200
+/** прозрачность чужих труб, пока выбран прибор */
+const PIPE_FADED_OPACITY = 0.25
+
+const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+
+/** материал трубы и её концы — для подсветки труб выбранного прибора */
+interface PipeMat {
+  from: string
+  to: string
+  mat: THREE.MeshStandardMaterial
+}
+
 function isTyping(e: KeyboardEvent): boolean {
   const t = e.target as HTMLElement | null
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
@@ -93,8 +113,23 @@ export class Scene3D {
   private pressed = new Set<string>()
   private fast = false
   private lastFrame = performance.now()
+  /** постобработка: обычный кадр + обводка выбранного прибора */
+  private composer: EffectComposer
+  private outline: OutlinePass
+  /** группы приборов по id — для выбора кликом и обводки */
+  private itemHolders = new Map<string, THREE.Group>()
+  private pipeMats: PipeMat[] = []
+  private selectedItem: string | null = null
+  private raycaster = new THREE.Raycaster()
+  private downAt: { x: number; y: number } | null = null
+  /** последнее положение указателя над сценой — луч для курсора считается раз в кадр */
+  private hoverAt: { x: number; y: number } | null = null
 
-  constructor(private host: HTMLElement) {
+  /** onPick — клик по прибору (id) или мимо (null) */
+  constructor(
+    private host: HTMLElement,
+    private onPick: (itemId: string | null) => void = () => {},
+  ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
     this.renderer.setPixelRatio(window.devicePixelRatio)
     this.renderer.shadowMap.enabled = true
@@ -122,6 +157,28 @@ export class Scene3D {
     this.scene.add(grid)
     this.scene.add(this.content)
 
+    // кадр рисуется через composer: сверху — обводка выбранного прибора.
+    // Свой рендер-таргет со сглаживанием, иначе composer теряет antialias рендерера
+    const target = new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType })
+    this.composer = new EffectComposer(this.renderer, target)
+    this.composer.setPixelRatio(window.devicePixelRatio)
+    this.composer.addPass(new RenderPass(this.scene, this.camera))
+    this.outline = new OutlinePass(new THREE.Vector2(1, 1), this.scene, this.camera)
+    const accent = tokenColor('--accent')
+    this.outline.visibleEdgeColor.copy(accent)
+    // за стенами обводка тусклее, но видна — прибор находится и за перегородкой
+    this.outline.hiddenEdgeColor.copy(accent).multiplyScalar(0.45)
+    this.outline.edgeStrength = 4
+    this.outline.edgeThickness = 1
+    this.outline.edgeGlow = 0
+    this.composer.addPass(this.outline)
+    this.composer.addPass(new OutputPass())
+
+    const el = this.renderer.domElement
+    el.addEventListener('pointerdown', this.onPointerDown)
+    el.addEventListener('pointerup', this.onPointerUp)
+    el.addEventListener('pointermove', this.onPointerMove)
+
     this.ro = new ResizeObserver(() => this.resize())
     this.ro.observe(host)
     this.resize()
@@ -137,7 +194,9 @@ export class Scene3D {
         this.viewChanged = false
         this.updateCutaway()
       }
-      this.renderer.render(this.scene, this.camera)
+      this.updateHover()
+      this.pulsePipes(now)
+      this.composer.render()
       this.raf = requestAnimationFrame(loop)
     }
     loop()
@@ -180,6 +239,76 @@ export class Scene3D {
     this.viewChanged = true
   }
 
+  // ─── Выбор прибора ─────────────────────────────────────────────────────
+
+  private onPointerDown = (e: PointerEvent) => {
+    this.downAt = e.button === 0 ? { x: e.clientX, y: e.clientY } : null
+  }
+
+  private onPointerUp = (e: PointerEvent) => {
+    const d = this.downAt
+    this.downAt = null
+    // перетаскивание — это поворот камеры, а не выбор
+    if (!d || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > CLICK_SLOP_PX) return
+    this.onPick(this.pickAt(e.clientX, e.clientY))
+  }
+
+  private onPointerMove = (e: PointerEvent) => {
+    this.hoverAt = { x: e.clientX, y: e.clientY }
+  }
+
+  /** прибор под точкой экрана: первое попадание луча — стена или пол перед прибором его закрывают */
+  pickAt(clientX: number, clientY: number): string | null {
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    if (!rect.width || !rect.height) return null
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
+    this.raycaster.setFromCamera(ndc, this.camera)
+    const hit = this.raycaster.intersectObject(this.content, true).find((h) => h.object instanceof THREE.Mesh)
+    for (let o: THREE.Object3D | null = hit?.object ?? null; o; o = o.parent) {
+      if (typeof o.userData.itemId === 'string') return o.userData.itemId
+    }
+    return null
+  }
+
+  /** курсор-рука над прибором */
+  private updateHover() {
+    const h = this.hoverAt
+    if (!h || this.downAt) return
+    this.hoverAt = null
+    this.renderer.domElement.style.cursor = this.pickAt(h.x, h.y) ? 'pointer' : ''
+  }
+
+  /** выбранный прибор обводится, его трубы светятся, остальные трубы — полупрозрачные */
+  setSelection(itemId: string | null) {
+    this.selectedItem = itemId
+    this.applySelection()
+  }
+
+  private applySelection() {
+    const id = this.selectedItem
+    const holder = id ? this.itemHolders.get(id) : undefined
+    this.outline.selectedObjects = holder ? [holder] : []
+    for (const { from, to, mat } of this.pipeMats) {
+      const own = !!id && (from === id || to === id)
+      const faded = !!id && !own
+      if (mat.transparent !== faded) mat.needsUpdate = true
+      mat.transparent = faded
+      mat.opacity = faded ? PIPE_FADED_OPACITY : 1
+      mat.depthWrite = !faded
+      mat.emissive.copy(own ? mat.color : new THREE.Color(0x000000))
+      mat.emissiveIntensity = own ? 0.6 : 0
+    }
+  }
+
+  /** свечение труб выбранного прибора пульсирует — как бегущий пунктир в 2D */
+  private pulsePipes(now: number) {
+    if (!this.selectedItem || reduceMotion()) return
+    const k = 0.35 + 0.35 * (0.5 + 0.5 * Math.sin((now / PIPE_PULSE_MS) * Math.PI * 2))
+    for (const { from, to, mat } of this.pipeMats) {
+      if (from === this.selectedItem || to === this.selectedItem) mat.emissiveIntensity = k
+    }
+  }
+
   getView(): CameraView {
     const p = this.camera.position
     const t = this.controls.target
@@ -199,6 +328,7 @@ export class Scene3D {
     const w = this.host.clientWidth || 1
     const h = this.host.clientHeight || 1
     this.renderer.setSize(w, h)
+    this.composer?.setSize(w, h)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
   }
@@ -210,6 +340,8 @@ export class Scene3D {
     this.doc = doc
     this.cutaway = opts.cutaway
     this.floorWalls = []
+    this.itemHolders.clear()
+    this.pipeMats = []
 
     const floors = doc.floors
       .map((f) => f.index)
@@ -225,6 +357,7 @@ export class Scene3D {
       void this.buildItems(doc, f, group, token)
     }
     this.buildPipes(doc, floors)
+    this.applySelection()
 
     if (!this.framed) this.frame(doc, opts.floor)
     for (const w of this.floorWalls) this.buildWalls(doc, w)
@@ -346,6 +479,7 @@ export class Scene3D {
   private async buildItem(item: Item, group: THREE.Group, token: number) {
     const e = catalogEntry(item.type)
     const holder = new THREE.Group()
+    holder.userData.itemId = item.id
     // подвесные приборы — на своей высоте от пола
     holder.position.set(item.x, SLAB + item.elevation, item.y)
     holder.rotation.y = (-item.rotation * Math.PI) / 180
@@ -367,6 +501,9 @@ export class Scene3D {
       holder.add(box)
     }
     group.add(holder)
+    this.itemHolders.set(item.id, holder)
+    // модель догрузилась после выбора — обводка ставится сейчас
+    if (this.selectedItem === item.id) this.applySelection()
   }
 
   private buildPipes(doc: ProjectDoc, floors: number[]) {
@@ -388,12 +525,15 @@ export class Scene3D {
       for (const p of path.slice(1, -1)) pts.push(at(p, runY))
       pts.push(at(path[path.length - 1], runY), at(path[path.length - 1], toY))
       const mat = new THREE.MeshStandardMaterial({ color: tokenColor(WATER_KIND_COLOR[pipe.kind]), roughness: 0.4 })
+      this.pipeMats.push({ from: pipe.from, to: pipe.to, mat })
       for (let i = 1; i < pts.length; i++) {
         const a = pts[i - 1]
         const b = pts[i]
         const len = a.distanceTo(b)
         if (len < 1e-4) continue
         const cyl = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 10), mat)
+        // клик по трубе выбирает её прибор (у подводки — потребитель, у выхода коллектора — коллектор)
+        cyl.userData.itemId = pipe.from
         cyl.position.copy(a).add(b).multiplyScalar(0.5)
         cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize())
         this.content.add(cyl)
@@ -401,6 +541,7 @@ export class Scene3D {
       // колена на изгибах: закрывают стык двух цилиндров
       for (let i = 1; i < pts.length - 1; i++) {
         const elbow = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 8), mat)
+        elbow.userData.itemId = pipe.from
         elbow.position.copy(pts[i])
         this.content.add(elbow)
       }
@@ -426,6 +567,12 @@ export class Scene3D {
     window.removeEventListener('keydown', this.onKeyDown)
     window.removeEventListener('keyup', this.onKeyUp)
     window.removeEventListener('blur', this.onBlur)
+    const el = this.renderer.domElement
+    el.removeEventListener('pointerdown', this.onPointerDown)
+    el.removeEventListener('pointerup', this.onPointerUp)
+    el.removeEventListener('pointermove', this.onPointerMove)
+    this.outline.dispose()
+    this.composer.dispose()
     this.ro.disconnect()
     this.controls.dispose()
     disposeTree(this.scene)
