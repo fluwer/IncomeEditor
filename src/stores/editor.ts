@@ -48,6 +48,35 @@ function writeFlag(key: string, v: boolean): void {
   }
 }
 
+const DISPLAY_KEY = 'editor-display'
+const DISPLAY_FLAGS = ['roomNames', 'roomSizes', 'pipes', 'plans', 'seeOnlyCurrentFloor', 'wallCutaway', 'snap'] as const
+type DisplayFlags = Partial<Record<(typeof DISPLAY_FLAGS)[number], boolean>>
+
+/** сохранённые флажки «Отображения»: только известные и только булевы, остальное — по умолчанию */
+function readDisplay(): DisplayFlags {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(DISPLAY_KEY) ?? '{}')
+    const out: DisplayFlags = {}
+    if (raw && typeof raw === 'object') {
+      for (const key of DISPLAY_FLAGS) {
+        const v = (raw as Record<string, unknown>)[key]
+        if (typeof v === 'boolean') out[key] = v
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function writeDisplay(flags: Required<DisplayFlags>): void {
+  try {
+    localStorage.setItem(DISPLAY_KEY, JSON.stringify(flags))
+  } catch {
+    // хранилище недоступно (приватный режим) — просто не запоминаем
+  }
+}
+
 /** Состояние интерфейса: не сохраняется в проект и не попадает в историю */
 export const useEditorStore = defineStore('editor', () => {
   const floor = ref(1)
@@ -75,12 +104,23 @@ export const useEditorStore = defineStore('editor', () => {
   const camera3d = ref<(CameraView & { projectId: Id; floor: number }) | null>(null)
   const doorDraft = ref<DoorDraft | null>(null)
 
+  // флажки меню «Отображение» — запоминаются в браузере
+  const saved = readDisplay()
   /** roomNames — названия и площади помещений (и подписи приборов), roomSizes — длины стен */
-  const layers = reactive({ roomNames: true, roomSizes: true, pipes: true, plans: true })
-  const seeOnlyCurrentFloor = ref(true)
+  const layers = reactive({
+    roomNames: saved.roomNames ?? true,
+    roomSizes: saved.roomSizes ?? true,
+    pipes: saved.pipes ?? true,
+    plans: saved.plans ?? true,
+  })
+  const seeOnlyCurrentFloor = ref(saved.seeOnlyCurrentFloor ?? true)
   /** 3D: высокие только дальние наружные стены, остальные срезаны — видно трубы и приборы */
-  const wallCutaway = ref(false)
-  const snap = reactive({ enabled: true, step: 0.05 })
+  const wallCutaway = ref(saved.wallCutaway ?? false)
+  const snap = reactive({ enabled: saved.snap ?? true, step: 0.05 })
+  watch(
+    () => ({ ...layers, seeOnlyCurrentFloor: seeOnlyCurrentFloor.value, wallCutaway: wallCutaway.value, snap: snap.enabled }),
+    writeDisplay,
+  )
   /** 2D-камера: центр в метрах и масштаб в пикселях на метр */
   const camera = reactive({ x: 0, y: 0, zoom: 60 })
 
