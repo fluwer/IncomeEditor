@@ -5,6 +5,7 @@ import Popover from 'primevue/popover'
 import SelectButton from 'primevue/selectbutton'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
+import { useSettingsStore } from '../stores/settings'
 import { isFullscreen, toggleFullscreen } from './fullscreen'
 import { withKey } from './hotkeys'
 
@@ -14,6 +15,7 @@ import { withKey } from './hotkeys'
  */
 const editor = useEditorStore()
 const project = useProjectStore()
+const settings = useSettingsStore()
 const emit = defineEmits<{ menu: [key: string] }>()
 
 const logo = `${import.meta.env.BASE_URL}brand/logo.svg`
@@ -115,6 +117,16 @@ const fullscreenLabel = computed(() =>
           <label class="check"><Checkbox v-model="editor.snap.enabled" binary />Привязка к сетке 5 см</label>
         </div>
       </Popover>
+
+      <button
+        v-tooltip.bottom="'Настройки'"
+        type="button"
+        class="icon-btn"
+        aria-label="Настройки"
+        @click="settings.open = true"
+      >
+        <span class="pi pi-cog" />
+      </button>
 
       <button
         v-tooltip.bottom="fullscreenLabel"

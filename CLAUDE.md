@@ -38,6 +38,8 @@ Files and drafts go through `parseProject` / `parseProjectFile`. A new document 
 ### Editor state (`src/stores/editor.ts`)
 UI state that is not part of the document: view, floor, tool, mode, selection, layers, 2D camera, 3D camera, clipboards, `stageInsets`. Display settings and the collapsed palette are remembered in `localStorage` (wrap every access in try/catch).
 
+Editor settings shared by all projects (the room-name list the room panel picks from with chips; defaults and cleanup in `core/roomNames.ts`) live in `src/stores/settings.ts`, also in `localStorage`; the dialog is `ui/SettingsDialog.vue`, opened from the gear in `TopBar`. Room names come only from that list: `cmd.nameRoom` numbers repeats on a floor («Спальня 2»).
+
 ### 2D (`src/editor2d/`)
 - `PlanCanvas.vue` renders the SVG plan; sizes in screen pixels are world units × `k` (metres per pixel). `controller.ts` handles pointer and keyboard input; hit-testing is by `data-hit` attributes on SVG elements, the topmost element wins, so layer order in the template matters (edited pipes are drawn above items on purpose).
 - Dimension lines go through `DimLine.vue`; pipe drawing offsets through `pipeOffset.ts`.

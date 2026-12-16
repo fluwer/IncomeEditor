@@ -52,3 +52,16 @@ export function newRoomName(doc: ProjectDoc, floor: number): string {
   const n = roomsOnFloor(doc, floor).filter((r) => r.kind === 'room').length + 1
   return `Помещение ${n}`
 }
+
+/** первое свободное на этаже из «base», «base 2», «base 3»… (сама комната не мешает) */
+export function uniqueRoomName(doc: ProjectDoc, floor: number, base: string, exceptRoomId?: Id): string {
+  const taken = new Set(
+    roomsOnFloor(doc, floor)
+      .filter((r) => r.kind === 'room' && r.id !== exceptRoomId)
+      .map((r) => r.name),
+  )
+  if (!taken.has(base)) return base
+  let n = 2
+  while (taken.has(`${base} ${n}`)) n++
+  return `${base} ${n}`
+}

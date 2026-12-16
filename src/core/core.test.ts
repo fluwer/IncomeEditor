@@ -23,6 +23,7 @@ import { newId } from './ids'
 import { itemClearances } from './geometry/itemClearances'
 import { rayHit } from './geometry/polygon'
 import { defaultSize } from './catalog'
+import { DEFAULT_ROOM_NAMES, normalizeRoomNames, roomNameBase } from './roomNames'
 
 const rect = (x: number, y: number, w: number, h: number): Vec2[] => [
   { x, y },
@@ -76,6 +77,38 @@ describe('комнаты', () => {
     const { doc, a } = twoRooms()
     cmd.placeItem(doc, 'washBasin', 1, { x: 1, y: 1 })
     expect(() => cmd.deleteRoom(doc, a.id)).toThrow(cmd.UserError)
+  })
+
+  it('имя из списка: повтор на этаже получает номер, на другом этаже — нет', () => {
+    const { doc, a, b } = twoRooms()
+    cmd.nameRoom(doc, a.id, 'Спальня')
+    expect(a.name).toBe('Спальня')
+    // повторный выбор своего же имени номер не добавляет
+    cmd.nameRoom(doc, a.id, 'Спальня')
+    expect(a.name).toBe('Спальня')
+    cmd.nameRoom(doc, b.id, ' Спальня ')
+    expect(b.name).toBe('Спальня 2')
+    cmd.createRoom(doc, 2, rect(0, 0, 10, 6))
+    const c = cmd.createRoom(doc, 2, rect(0, 0, 4, 4))
+    cmd.nameRoom(doc, c.id, 'Спальня')
+    expect(c.name).toBe('Спальня')
+    expect(() => cmd.nameRoom(doc, a.id, '  ')).toThrow(cmd.UserError)
+  })
+
+  it('имя из списка переименовывает коллектор комнаты', () => {
+    const { doc, a } = twoRooms()
+    const coll = cmd.placeItem(doc, 'collector', 1, { x: 1, y: 1 })
+    cmd.nameRoom(doc, a.id, 'Котельная')
+    expect(coll.name).toBe('Коллектор (Котельная)')
+  })
+
+  it('список названий помещений: чистка и имя без номера', () => {
+    expect(normalizeRoomNames([' Кухня ', '', 'кухня', 3, 'Холл'])).toEqual(['Кухня', 'Холл'])
+    expect(normalizeRoomNames('Кухня')).toEqual([])
+    expect(normalizeRoomNames([...DEFAULT_ROOM_NAMES])).toEqual(DEFAULT_ROOM_NAMES)
+    expect(roomNameBase('Спальня 2')).toBe('Спальня')
+    expect(roomNameBase('Спальня')).toBe('Спальня')
+    expect(roomNameBase('12')).toBe('12')
   })
 
   it('масштабирование этажа', () => {

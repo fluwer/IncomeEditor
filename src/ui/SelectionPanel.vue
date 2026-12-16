@@ -4,9 +4,9 @@ import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
 import ColorPicker from 'primevue/colorpicker'
 import InputNumber from 'primevue/inputnumber'
-import InputText from 'primevue/inputtext'
 import Slider from 'primevue/slider'
 import * as cmd from '../core/commands'
+import { roomNameBase } from '../core/roomNames'
 import { edgePoints, isExteriorDoor, minOpeningWidth } from '../core/geometry/doors'
 import { applyDoorDraft, cancelDoorDraft, setDoorDraftWidth } from '../editor2d/doorDraft'
 import { centroid } from '../core/geometry/polygon'
@@ -14,6 +14,7 @@ import { dist } from '../core/geometry/vec'
 import { findRoom, roomArea } from '../core/queries'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
+import { useSettingsStore } from '../stores/settings'
 import CountBadge from './CountBadge.vue'
 import ItemPanel from './ItemPanel.vue'
 import KeyButton from './KeyButton.vue'
@@ -22,6 +23,7 @@ import { notify } from './notify'
 
 const editor = useEditorStore()
 const project = useProjectStore()
+const settings = useSettingsStore()
 const doc = computed(() => project.doc)
 
 const room = computed(() => (editor.selection?.kind === 'room' ? findRoom(doc.value, editor.selection.id) : undefined))
@@ -34,12 +36,10 @@ const plan = computed(() => (planFloor.value !== null ? doc.value.floors[planFlo
 const itemId = computed(() => (editor.selection?.kind === 'item' ? editor.selection.id : null))
 
 // ─── Помещение ───────────────────────────────────────────────────────────
-const nameDraft = ref('')
 const areaDraft = ref<number | null>(null)
 watch(
   room,
   (r) => {
-    nameDraft.value = r?.name ?? ''
     areaDraft.value = r ? Number(roomArea(r).toFixed(2)) : null
   },
   { immediate: true },
@@ -51,9 +51,16 @@ watch(
   },
 )
 
-function applyName() {
+/** имя помещения без номера повтора — по нему подсвечивается чип */
+const nameBase = computed(() => (room.value ? roomNameBase(room.value.name) : ''))
+/** имя не из списка (старый проект, «Помещение 1» у новой комнаты) — отдельный чип первым */
+const customName = computed(() =>
+  room.value && !settings.roomNames.includes(nameBase.value) ? room.value.name : null,
+)
+
+function pickName(name: string) {
   const r = room.value
-  if (r && nameDraft.value !== r.name) project.run((d) => cmd.renameRoom(d, r.id, nameDraft.value))
+  if (r && name !== nameBase.value) project.run((d) => cmd.nameRoom(d, r.id, name))
 }
 
 function setColor(color: string) {
@@ -204,8 +211,27 @@ function deletePlan() {
     <div class="panel-title">{{ room.kind === 'outline' ? 'Холст этажа' : 'Помещение' }}</div>
     <template v-if="room.kind === 'room'">
       <div class="kit-field">
-        <label class="kit-label" for="room-name">Название</label>
-        <InputText id="room-name" v-model="nameDraft" size="small" fluid @blur="applyName" @keydown.enter="applyName" />
+        <span class="kit-label">Название</span>
+        <div class="name-chips" role="group" aria-label="Название помещения">
+          <button v-if="customName" type="button" class="name-chip name-chip--on" aria-pressed="true">
+            {{ customName }}
+          </button>
+          <button
+            v-for="name in settings.roomNames"
+            :key="name"
+            type="button"
+            class="name-chip"
+            :class="{ 'name-chip--on': name === nameBase }"
+            :aria-pressed="name === nameBase"
+            @click="pickName(name)"
+          >
+            {{ name === nameBase ? room.name : name }}
+          </button>
+        </div>
+        <span class="hint-text">
+          Список помещений —
+          <button type="button" class="settings-link" @click="settings.open = true">в настройках</button>
+        </span>
       </div>
       <div class="kit-field">
         <label class="kit-label" for="room-area">Площадь, м²</label>
@@ -399,6 +425,45 @@ function deletePlan() {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.name-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.name-chip {
+  padding: 3px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-field);
+  background: var(--surface-mid);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.name-chip:hover {
+  background: var(--surface-card-hover);
+  color: var(--text-primary);
+}
+/* выбранное — тот же soft tint, что у .filter-chip-active */
+.name-chip--on,
+.name-chip--on:hover {
+  background: var(--purple-medium);
+  border-color: var(--purple-medium);
+  color: var(--text-primary);
+  cursor: default;
+}
+.settings-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.settings-link:hover {
+  text-decoration: underline;
 }
 .swatch {
   width: 22px;

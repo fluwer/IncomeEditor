@@ -753,7 +753,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
 
   function onKeyDown(e: KeyboardEvent) {
     // пока открыт диалог, горячие клавиши холста не работают (Enter в диалоге ≠ «сомкнуть контур»)
-    if (isTyping(e) || promptState.open || editor.view !== '2d') return
+    if (isTyping(e) || promptState.open || document.querySelector('.p-dialog-mask') || editor.view !== '2d') return
     const ctrl = e.ctrlKey || e.metaKey
     const code = e.code
     if (ctrl && code === 'KeyZ') {

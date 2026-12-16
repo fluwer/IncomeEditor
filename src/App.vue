@@ -18,6 +18,7 @@ import Palette from './ui/Palette.vue'
 import { promptState } from './ui/services'
 import SectionRail from './ui/SectionRail.vue'
 import SelectionPanel from './ui/SelectionPanel.vue'
+import SettingsDialog from './ui/SettingsDialog.vue'
 import StartScreen from './ui/StartScreen.vue'
 import StatusBar from './ui/StatusBar.vue'
 import TopBar from './ui/TopBar.vue'
@@ -189,6 +190,7 @@ onMounted(() => {
       </div>
     </template>
     <Overlays />
+    <SettingsDialog />
     <AppConfirmDialog />
     <Toast position="top-right" />
   </div>

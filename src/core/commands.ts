@@ -40,6 +40,7 @@ import {
   pipesOfItem,
   roomAt,
   roomsOnFloor,
+  uniqueRoomName,
 } from './queries'
 
 export class UserError extends Error {}
@@ -100,6 +101,14 @@ export function renameRoom(doc: ProjectDoc, roomId: Id, name: string): void {
       item.name = collectorName(trimmed)
     }
   }
+}
+
+/** имя из списка помещений; если на этаже такое уже есть — с номером: «Спальня 2» */
+export function nameRoom(doc: ProjectDoc, roomId: Id, base: string): void {
+  const room = findRoom(doc, roomId) ?? fail('Помещение не найдено')
+  const trimmed = base.trim()
+  if (!trimmed) fail('Имя помещения не может быть пустым')
+  renameRoom(doc, roomId, uniqueRoomName(doc, room.floor, trimmed, roomId))
 }
 
 const collectorName = (roomName: string): string => `Коллектор (${roomName})`
