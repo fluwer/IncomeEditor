@@ -13,7 +13,9 @@ import { doorGeometry, edgeIndex } from '../core/geometry/doors'
 import { openingBands } from '../core/geometry/openings'
 import { offsetPolyline } from '../core/geometry/polyline'
 import { add, closestOnSegment, cross, dist, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
-import { cutawayWalls, farOutlineEdges, wallPolygons, type PolygonWithHoles } from '../core/geometry/walls'
+import { cutawayWalls, farOutlineEdges } from '../core/geometry/cutaway'
+import { wallLines, type WallLine, type WallOpening } from '../core/geometry/wallLines'
+import { wallPolygons, type PolygonWithHoles } from '../core/geometry/walls'
 import { wallMasses, wallMaterialAt, wallSegments } from '../core/geometry/wallSegments'
 import { findMaterial } from '../core/materials'
 import type { Door, Item, Pipe, ProjectDoc, Vec2 } from '../core/model'
@@ -451,18 +453,25 @@ export class Scene3D {
       for (const poly of polys) {
         const s = shape(poly[0])
         for (const hole of poly.slice(1)) s.holes.push(new THREE.Path(hole.map(toShapePoint)))
-        addPrism(group, s, 0, to, wallMat, edgeMat, skin)
+        addPrism(group, s, 0, to, wallMat, null, skin)
       }
     }
+    // контур стен рисуется отдельно (wallLines): рёбра призм дали бы швы у перемычек и подоконников
+    let fullPolys: PolygonWithHoles[]
+    let lowPolys: PolygonWithHoles[] = []
     let farEdges: Set<number> | null = null
     if (this.cutaway) {
       const cut = cutawayWalls(doc, floor, this.viewDir())
-      extrude(cut.full, height)
-      extrude(cut.low, CUTAWAY_HEIGHT)
+      fullPolys = cut.full
+      lowPolys = cut.low
       farEdges = cut.farEdges
     } else {
-      extrude(wallPolygons(doc, floor), height)
+      fullPolys = wallPolygons(doc, floor)
     }
+    extrude(fullPolys, height)
+    extrude(lowPolys, CUTAWAY_HEIGHT)
+    const fullOpenings: WallOpening[] = []
+    const lowOpenings: WallOpening[] = []
     const outline = outlineOf(doc, floor)
     /** проём в дальней наружной стене — остаётся целиком; остальные срезаются вместе со стеной */
     const isFull = (door: Door) => {
@@ -485,9 +494,11 @@ export class Scene3D {
       const g = doorGeometry(doc, door, 0)
       if (!g) continue
       const full = isFull(door)
+      const openings = full ? fullOpenings : lowOpenings
+      openings.push({ quad: g.quad, sill: door.sill, head: door.sill + door.height })
       const bands = openingBands(door, full ? height : CUTAWAY_HEIGHT)
       for (const band of [bands.below, full ? bands.above : null]) {
-        if (band) addPrism(group, shape(g.quad), band[0], band[1], wallMat, edgeMat, skin)
+        if (band) addPrism(group, shape(g.quad), band[0], band[1], wallMat, null, skin)
       }
       if (door.kind === 'window' && full) {
         // стекло — тонкая пластина по середине толщины стены
@@ -499,6 +510,11 @@ export class Scene3D {
         addPrism(group, shape(pane), door.sill, top, glassMat, null)
       }
     }
+    const lines = [
+      ...wallLines(fullPolys, height, fullOpenings),
+      ...(lowPolys.length ? wallLines(lowPolys, CUTAWAY_HEIGHT, lowOpenings) : []),
+    ]
+    if (lines.length) group.add(lineSegments(lines, edgeMat))
   }
 
   private async buildItems(doc: ProjectDoc, floor: number, group: THREE.Group, token: number) {
@@ -737,6 +753,15 @@ function addPrism(
   mesh.receiveShadow = true
   group.add(mesh)
   if (edgeMaterial) group.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), edgeMaterial))
+}
+
+/** линии контура стен одним набором отрезков; план (x, y) → three.js (x, высота, y) */
+function lineSegments(lines: WallLine[], material: THREE.LineBasicMaterial): THREE.LineSegments {
+  const pos = new Float32Array(lines.length * 6)
+  lines.forEach((l, i) => pos.set([l.a.x, l.y0, l.a.y, l.b.x, l.y1, l.b.y], i * 6))
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  return new THREE.LineSegments(geo, material)
 }
 
 /** Y плана инвертируем, чтобы после поворота вокруг X получить (x, h, y) без зеркала */

@@ -14,7 +14,9 @@ import { offsetPolyline } from './geometry/polyline'
 import { area, centroid, ensureClockwise, isClockwise, outwardNormal, pointInPolygon } from './geometry/polygon'
 import { alignToPoints, snapToGrid } from './geometry/snap'
 import { closestOnSegment, cross, dot, sub } from './geometry/vec'
-import { cutawayWalls, wallPolygons } from './geometry/walls'
+import { cutawayWalls } from './geometry/cutaway'
+import { wallLines, type WallLine } from './geometry/wallLines'
+import { wallPolygons } from './geometry/walls'
 import { massMaterial, wallGroupAt, wallMasses, wallSegments } from './geometry/wallSegments'
 import { edgeKey, wallMaterialOf } from './roomMaterials'
 import { createEmptyProject, type EdgeRef, type Room, type Vec2 } from './model'
@@ -346,6 +348,8 @@ describe('проёмы', () => {
     // перегородка между помещениями низкая, у верхней стены — только её торец в толщине наружной стены
     expect(inside(cut.low, { x: 5, y: 3 })).toBe(true)
     expect(inside(cut.full, { x: 5, y: 3 })).toBe(false)
+    // запас полосы дальней стены не заходит в торец перегородки (иначе там высокий выступ в 1 см)
+    expect(inside(cut.low, { x: 5, y: 0.005 })).toBe(true)
 
     const opposite = cutawayWalls(doc, 1, { x: -1, y: 1 })
     expect([...opposite.farEdges].sort()).toEqual([2, 3])
@@ -879,5 +883,57 @@ describe('материалы: углы, стыки и толстые масси�
     cmd.paintWall(doc, 1, { x: 5, y: 2 }, 'brick')
     cmd.paintWall(doc, 1, { x: 2, y: 5 }, 'brick')
     expect(massMaterial(doc, massAt(doc, { x: 5, y: 5 }), wallSegments(doc, 1))).toBe('brick')
+  })
+})
+
+describe('линии контура стен в 3D', () => {
+  const H = 2.5
+  const linesOf = (doc: ReturnType<typeof twoRooms>['doc']) =>
+    wallLines(
+      wallPolygons(doc, 1),
+      H,
+      doc.doors.map((d) => ({ quad: doorGeometry(doc, d, 0)!.quad, sill: d.sill, head: d.sill + d.height })),
+    )
+  const near = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y) < 1e-6
+  const verticals = (lines: WallLine[]) => lines.filter((l) => l.y0 !== l.y1)
+  const fullHeight = (lines: WallLine[]) => verticals(lines).filter((l) => l.y0 === 0 && l.y1 === H)
+  const lengthAt = (lines: WallLine[], y: number) =>
+    lines.filter((l) => l.y0 === y && l.y1 === y).reduce((s, l) => s + Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y), 0)
+
+  it('без проёмов: углы холста и комнат, без ложных', () => {
+    const { doc } = twoRooms()
+    // 4 угла холста и по 4 угла у каждой комнаты
+    expect(fullHeight(linesOf(doc))).toHaveLength(12)
+  })
+
+  it('окно: края только по проёму, сплошная стена над и под ним без швов', () => {
+    const { doc } = twoRooms()
+    const plain = linesOf(doc)
+    const pl = findDoorPlacement(doc, 1, { x: 2, y: 0.02 }, OPENING_DEFAULTS.window.width, 0.3, {
+      minWidth: OPENING_DEFAULTS.window.minWidth,
+    })!
+    const win = cmd.addDoor(doc, 1, pl, 'window')
+    const lines = linesOf(doc)
+    const quad = doorGeometry(doc, win, 0)!.quad
+    for (const c of quad) {
+      const at = verticals(lines).filter((l) => near(l.a, c))
+      expect(at).toEqual([{ a: c, b: c, y0: win.sill, y1: win.sill + win.height }])
+    }
+    // углов во всю высоту не прибавилось, верх и низ стены не прерываются у окна
+    expect(fullHeight(lines)).toHaveLength(12)
+    expect(lengthAt(lines, H)).toBeCloseTo(lengthAt(plain, H), 6)
+    expect(lengthAt(lines, 0)).toBeCloseTo(lengthAt(plain, 0), 6)
+  })
+
+  it('дверь: края от пола до верха проёма, наверху перемычка без выреза', () => {
+    const { doc } = twoRooms()
+    const plain = linesOf(doc)
+    const door = cmd.addDoor(doc, 1, findDoorPlacement(doc, 1, { x: 4.88, y: 3 }, 0.9, 0.3)!)
+    const lines = linesOf(doc)
+    for (const c of doorGeometry(doc, door, 0)!.quad) {
+      expect(verticals(lines).filter((l) => near(l.a, c))).toEqual([{ a: c, b: c, y0: 0, y1: door.height }])
+    }
+    expect(lengthAt(lines, H)).toBeCloseTo(lengthAt(plain, H), 6)
+    expect(fullHeight(lines)).toHaveLength(12)
   })
 })
