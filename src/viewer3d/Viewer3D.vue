@@ -17,6 +17,7 @@ function rebuild() {
       floor: editor.floor,
       onlyCurrentFloor: editor.seeOnlyCurrentFloor,
       cutaway: editor.wallCutaway,
+      textures: editor.layers.textures,
     }),
   )
 }
@@ -47,7 +48,7 @@ watch(
   () => [editor.stageInsets.left, editor.stageInsets.right] as const,
   ([l, r]) => scene?.setInsets(l, r),
 )
-watch(() => [editor.floor, editor.seeOnlyCurrentFloor, editor.wallCutaway], rebuild)
+watch(() => [editor.floor, editor.seeOnlyCurrentFloor, editor.wallCutaway, editor.layers.textures], rebuild)
 watch(
   () => editor.floor,
   (f) => scene?.frame(project.doc, f),

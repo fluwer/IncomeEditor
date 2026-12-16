@@ -4,7 +4,7 @@ import { publicUrl } from './itemIcons'
 
 /**
  * Полоса разделов слева — как свёрнутое боковое меню CRM (AppShell.vue: side-item).
- * Новый раздел — строка в SECTIONS. Повторный клик по активному разделу сворачивает палитру.
+ * Новый раздел — строка в SECTIONS (иконка — белая маска PNG или SVG). Повторный клик по активному разделу сворачивает палитру.
  */
 const editor = useEditorStore()
 
@@ -18,6 +18,7 @@ interface Section {
 const SECTIONS: Section[] = [
   { value: 'markup', label: 'Разметка', icon: publicUrl('icons/sections/markup.png') },
   { value: 'water', label: 'Водоснабжение', icon: publicUrl('icons/sections/water.png') },
+  { value: 'textures', label: 'Текстуры', icon: publicUrl('icons/sections/textures.svg') },
 ]
 
 function choose(s: Section) {

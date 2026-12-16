@@ -12,19 +12,24 @@ import { bbox } from '../core/geometry/polygon'
 import { doorGeometry, edgeIndex } from '../core/geometry/doors'
 import { openingBands } from '../core/geometry/openings'
 import { offsetPolyline } from '../core/geometry/polyline'
-import { add, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
+import { add, closestOnSegment, cross, dist, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
 import { cutawayWalls, farOutlineEdges, wallPolygons, type PolygonWithHoles } from '../core/geometry/walls'
+import { findMaterial } from '../core/materials'
 import type { Door, Item, Pipe, ProjectDoc, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor } from '../core/pipes/routing'
 import { findItem, floorElevation, outlineOf, roomsOnFloor } from '../core/queries'
+import { wallMaterialOf } from '../core/roomMaterials'
 import { readToken } from '../ui/tokens'
 import { fitScale, loadModel } from './models'
+import { surfaceMaterial } from './textures'
 
 export interface BuildOptions {
   floor: number
   onlyCurrentFloor: boolean
   /** «Высота стен с обрезкой»: высокие только дальние от камеры наружные стены */
   cutaway: boolean
+  /** материалы стен и полов текстурами; выключено — стены и полы цветом, как раньше */
+  textures: boolean
 }
 
 /** цвет из токена style.css (материалам three.js var() недоступен) */
@@ -105,6 +110,7 @@ export class Scene3D {
   private framed = false
   private doc: ProjectDoc | null = null
   private cutaway = false
+  private textures = true
   private floorWalls: FloorWalls[] = []
   /** набор дальних рёбер, по которому построены стены; меняется — стены пересобираются */
   private cutawaySig = ''
@@ -357,6 +363,7 @@ export class Scene3D {
     this.content.clear()
     this.doc = doc
     this.cutaway = opts.cutaway
+    this.textures = opts.textures
     this.floorWalls = []
     this.itemHolders.clear()
     this.pipeMats = []
@@ -388,13 +395,17 @@ export class Scene3D {
       const isOutline = room.kind === 'outline'
       const geo = new THREE.ShapeGeometry(shape(room.vertices))
       geo.rotateX(-Math.PI / 2)
+      // UV у ShapeGeometry — координаты плана в метрах, текстура ложится в настоящем масштабе
+      const floorMat = this.textures && !isOutline ? findMaterial(room.floorMaterial) : undefined
       const mesh = new THREE.Mesh(
         geo,
-        new THREE.MeshStandardMaterial({
-          color: isOutline ? tokenColor('--scene-slab') : room.color,
-          side: THREE.DoubleSide,
-          roughness: 0.9,
-        }),
+        floorMat?.surfaces.includes('floor')
+          ? surfaceMaterial(floorMat, { side: THREE.DoubleSide })
+          : new THREE.MeshStandardMaterial({
+              color: isOutline ? tokenColor('--scene-slab') : room.color,
+              side: THREE.DoubleSide,
+              roughness: 0.9,
+            }),
       )
       mesh.position.y = isOutline ? SLAB / 2 : SLAB
       mesh.receiveShadow = true
@@ -434,11 +445,12 @@ export class Scene3D {
     group.clear()
     const wallMat = new THREE.MeshStandardMaterial({ color: tokenColor('--scene-wall'), roughness: 0.85 })
     const edgeMat = new THREE.LineBasicMaterial({ color: tokenColor('--scene-edge') })
+    const skin = this.textures ? wallSkin(doc, floor) : null
     const extrude = (polys: PolygonWithHoles[], to: number) => {
       for (const poly of polys) {
         const s = shape(poly[0])
         for (const hole of poly.slice(1)) s.holes.push(new THREE.Path(hole.map(toShapePoint)))
-        addPrism(group, s, 0, to, wallMat, edgeMat)
+        addPrism(group, s, 0, to, wallMat, edgeMat, skin)
       }
     }
     let farEdges: Set<number> | null = null
@@ -474,7 +486,7 @@ export class Scene3D {
       const full = isFull(door)
       const bands = openingBands(door, full ? height : CUTAWAY_HEIGHT)
       for (const band of [bands.below, full ? bands.above : null]) {
-        if (band) addPrism(group, shape(g.quad), band[0], band[1], wallMat, edgeMat)
+        if (band) addPrism(group, shape(g.quad), band[0], band[1], wallMat, edgeMat, skin)
       }
       if (door.kind === 'window' && full) {
         // стекло — тонкая пластина по середине толщины стены
@@ -599,6 +611,97 @@ export class Scene3D {
   }
 }
 
+/**
+ * Материал грани стены по её положению в плане: c — середина грани, dir — её направление.
+ * null — грань без материала (торцы проёмов, стены без материала).
+ */
+type WallSkin = (c: Vec2, dir: Vec2) => THREE.Material | null
+
+/** грань лежит на ребре, если до него меньше этого, м */
+const ON_EDGE = 0.01
+
+/** материалы стен этажа: грань стены берёт материал ребра помещения или холста, на котором лежит */
+function wallSkin(doc: ProjectDoc, floor: number): WallSkin | null {
+  const mats = new Map<string, THREE.Material>()
+  const painted: { a: Vec2; b: Vec2; dir: Vec2; mat: THREE.Material }[] = []
+  for (const room of roomsOnFloor(doc, floor)) {
+    const n = room.vertices.length
+    for (let i = 0; i < n; i++) {
+      const a = room.vertices[i]
+      const b = room.vertices[(i + 1) % n]
+      const m = findMaterial(wallMaterialOf(room, a.id, b.id))
+      if (!m?.surfaces.includes('wall')) continue
+      let mat = mats.get(m.key)
+      if (!mat) mats.set(m.key, (mat = surfaceMaterial(m, { roughness: 0.85 })))
+      painted.push({ a, b, dir: norm(sub(b, a)), mat })
+    }
+  }
+  if (!painted.length) return null
+  return (c, dir) =>
+    painted.find((e) => Math.abs(cross(dir, e.dir)) < 0.05 && closestOnSegment(c, e.a, e.b).dist < ON_EDGE)?.mat ?? null
+}
+
+/**
+ * UV стен в метрах: u — вдоль грани, v — высота над полом этажа (base — низ призмы),
+ * чтобы кладка над проёмом продолжала кладку стены.
+ */
+function wallUV(base: number): THREE.UVGenerator {
+  return {
+    generateTopUV: (_g, v, a, b, c) => [a, b, c].map((i) => new THREE.Vector2(v[i * 3], v[i * 3 + 1])),
+    generateSideWallUV: (_g, v, a, b, c, d) => {
+      const dx = v[b * 3] - v[a * 3]
+      const dy = v[b * 3 + 1] - v[a * 3 + 1]
+      const l = Math.hypot(dx, dy) || 1
+      return [a, b, c, d].map((i) => new THREE.Vector2((v[i * 3] * dx + v[i * 3 + 1] * dy) / l, v[i * 3 + 2] + base))
+    },
+  }
+}
+
+/**
+ * Раскладка боковых треугольников выдавленной фигуры по материалам: индекс 0 — base
+ * (верх, низ и грани без материала), дальше — материалы стен. Геометрия ещё не повёрнута:
+ * фигура в (x, −y плана), высота по z.
+ */
+function skinSides(geo: THREE.ExtrudeGeometry, base: THREE.Material, skin: WallSkin): THREE.Material | THREE.Material[] {
+  const sides = geo.groups.find((g) => g.materialIndex === 1)
+  if (!sides) return base
+  const pos = geo.getAttribute('position')
+  const mats: THREE.Material[] = [base]
+  const caps = geo.groups.filter((g) => g.materialIndex === 0)
+  geo.clearGroups()
+  for (const g of caps) geo.addGroup(g.start, g.count, 0)
+  const end = sides.start + sides.count
+  let runStart = sides.start
+  let runMat = -1
+  for (let t = sides.start; t < end; t += 3) {
+    const p = [0, 1, 2].map((k) => ({ x: pos.getX(t + k), y: -pos.getY(t + k) }))
+    // направление грани — самая длинная горизонтальная сторона треугольника
+    let a = p[0]
+    let b = p[1]
+    for (const [i, j] of [
+      [1, 2],
+      [0, 2],
+    ]) {
+      if (dist(p[i], p[j]) > dist(a, b)) [a, b] = [p[i], p[j]]
+    }
+    let mi = 0
+    if (dist(a, b) > 1e-6) {
+      const m = skin(lerp(a, b, 0.5), norm(sub(b, a)))
+      if (m) {
+        mi = mats.indexOf(m)
+        if (mi < 0) mi = mats.push(m) - 1
+      }
+    }
+    if (mi !== runMat) {
+      if (runMat >= 0) geo.addGroup(runStart, t - runStart, runMat)
+      runStart = t
+      runMat = mi
+    }
+  }
+  if (runMat >= 0) geo.addGroup(runStart, end - runStart, runMat)
+  return mats.length > 1 ? mats : base
+}
+
 /** вертикальная призма по контуру в плане: от высоты from до to над полом этажа */
 function addPrism(
   group: THREE.Group,
@@ -607,12 +710,18 @@ function addPrism(
   to: number,
   material: THREE.Material,
   edgeMaterial: THREE.LineBasicMaterial | null,
+  skin: WallSkin | null = null,
 ) {
   if (to - from < 1e-4) return
-  const geo = new THREE.ExtrudeGeometry(s, { depth: to - from, bevelEnabled: false })
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: to - from,
+    bevelEnabled: false,
+    ...(skin ? { UVGenerator: wallUV(from) } : {}),
+  })
+  const meshMaterial = skin ? skinSides(geo, material, skin) : material
   geo.rotateX(-Math.PI / 2)
   geo.translate(0, from, 0)
-  const mesh = new THREE.Mesh(geo, material)
+  const mesh = new THREE.Mesh(geo, meshMaterial)
   mesh.castShadow = material.transparent !== true
   mesh.receiveShadow = true
   group.add(mesh)

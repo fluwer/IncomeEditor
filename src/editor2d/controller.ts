@@ -6,11 +6,14 @@ import * as cmd from '../core/commands'
 import { findDoorPlacement, minOpeningWidth, resizeDoorFromEnd, type DoorPlacement } from '../core/geometry/doors'
 import { bbox, centroid } from '../core/geometry/polygon'
 import { alignToPoints, snapToGrid } from '../core/geometry/snap'
+import { wallGroupAt } from '../core/geometry/wallSegments'
 import { closestOnSegment, dist, sub } from '../core/geometry/vec'
 import { FLOOR_COUNT, type Id, type Vec2 } from '../core/model'
+import { materialFits } from '../core/materials'
 import { pipePath } from '../core/pipes/routing'
 import { findItem, findPipe, findRoom, outlineOf, roomAt, roomsOnFloor } from '../core/queries'
-import { useEditorStore, type Tool } from '../stores/editor'
+import { wallMaterialOf } from '../core/roomMaterials'
+import { ERASER, useEditorStore, type Tool } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { notify } from '../ui/notify'
 import { closeMenu, openMenu, promptNumber, promptState, type MenuOption } from '../ui/services'
@@ -32,6 +35,8 @@ const MIN_RECT = 0.3
 const PAN_KEYS_SPEED = 600 // px/с
 /** прилипание поворота прибора к кратным 45°, градусы */
 const ROTATE_SNAP_DEG = 4
+/** кисть материала попадает в стену и чуть мимо неё, px */
+const BRUSH_WALL_PX = 4
 
 type Hit =
   | { kind: 'room'; id: Id }
@@ -52,7 +57,8 @@ type Hit =
   | null
 
 type Drag =
-  | { kind: 'pan'; lastX: number; lastY: number }
+  /** brush — нажали кистью: без сдвига это мазок, со сдвигом — просто панорама */
+  | { kind: 'pan'; lastX: number; lastY: number; brush?: boolean }
   | { kind: 'vertex'; room: Id; vid: Id }
   | { kind: 'edge'; room: Id; ids: [Id, Id]; orig: [Vec2, Vec2]; start: Vec2 }
   | { kind: 'rooms'; ids: Id[]; start: Vec2; applied: Vec2 }
@@ -64,6 +70,12 @@ type Drag =
   /** id = null — черновик; width — ширина на начало перетаскивания (к ней возвращаемся на длинной стене) */
   | { kind: 'doorMove'; id: Id | null; width: number }
   | { kind: 'doorResize'; id: Id | null; end: -1 | 1 }
+
+/** что покрасит кисть под курсором; same — там уже этот материал */
+export type BrushTarget =
+  | { kind: 'wall'; quads: Vec2[][]; same: boolean }
+  | { kind: 'floor'; roomId: Id; same: boolean }
+  | null
 
 export interface ItemPreview {
   type: string
@@ -86,6 +98,8 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     item: null as ItemPreview | null,
     /** прибор, который сейчас поворачивают за ручку (у ручки показывается угол) */
     rotating: null as Id | null,
+    /** стена или пол под кистью материала */
+    brush: null as BrushTarget,
   })
 
   let drag: Drag | null = null
@@ -135,6 +149,57 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
         return { kind: 'doorEnd', id: d.id || null, end: Number(d.end) < 0 ? -1 : 1 }
     }
     return null
+  }
+
+  // ─── Кисть материала ───────────────────────────────────────────────────
+
+  const brushMaterial = (): string | null => (editor.brush === ERASER ? null : editor.brush)
+  const brushTolerance = () => Math.max(cmd.WALL_PICK_TOLERANCE, BRUSH_WALL_PX * px())
+
+  /** стена приоритетнее пола: ластик у стены снимает материал со стены */
+  function brushTarget(p: Vec2): BrushTarget {
+    const brush = editor.brush
+    if (!brush) return null
+    const material = brushMaterial()
+    if (brush === ERASER || materialFits(brush, 'wall')) {
+      const group = wallGroupAt(doc(), editor.floor, p, brushTolerance())
+      if (group) {
+        const same = group.edges.every((e) => {
+          const room = findRoom(doc(), e.roomId)
+          return !!room && (wallMaterialOf(room, e.v1, e.v2) ?? null) === material
+        })
+        return { kind: 'wall', quads: group.segments.map((s) => s.quad), same }
+      }
+    }
+    if (brush === ERASER || materialFits(brush, 'floor')) {
+      const room = roomAt(doc(), editor.floor, p)
+      if (room?.kind === 'room') return { kind: 'floor', roomId: room.id, same: (room.floorMaterial ?? null) === material }
+    }
+    return null
+  }
+
+  function applyBrush(p: Vec2) {
+    const brush = editor.brush
+    if (!brush) return
+    const target = brushTarget(p)
+    if (!target) {
+      const wall = brush === ERASER || materialFits(brush, 'wall')
+      const floor = brush === ERASER || materialFits(brush, 'floor')
+      return notify.warning(
+        wall && floor ? 'Кликните по стене или внутри помещения' : wall ? 'Кликните по стене' : 'Кликните внутри помещения',
+      )
+    }
+    if (target.same) return
+    const material = brushMaterial()
+    const floor = editor.floor
+    if (target.kind === 'wall') project.run((d) => cmd.paintWall(d, floor, p, material, brushTolerance()))
+    else project.run((d) => cmd.setFloorMaterial(d, target.roomId, material))
+    overlay.brush = brushTarget(p)
+  }
+
+  function stopBrush() {
+    editor.brush = null
+    overlay.brush = null
   }
 
   // ─── Рисование ─────────────────────────────────────────────────────────
@@ -299,6 +364,8 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
   function onContextMenu(e: MouseEvent) {
     e.preventDefault()
     if (editor.mode !== 'idle' || editor.placing || editor.doorDraft) return
+    // ПКМ с кистью — убрать кисть
+    if (editor.brush) return stopBrush()
     contextMenu(hitOf(e.target), e)
   }
 
@@ -406,6 +473,12 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
         drag = { kind: 'doorMove', id: null, width: editor.doorDraft.width }
       else if (hit?.kind === 'doorEnd' && hit.id === null) drag = { kind: 'doorResize', id: null, end: hit.end }
       else drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY }
+      return
+    }
+
+    // кисть материала: клик красит (на отпускании), перетаскивание двигает план
+    if (editor.brush) {
+      if (e.button === 0) drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY, brush: true }
       return
     }
 
@@ -563,6 +636,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
   function onPointerMove(e: PointerEvent) {
     const p = toWorld(e)
     overlay.cursor = editor.mode === 'drawPolygon' ? snap(p) : p
+    overlay.brush = editor.brush && !drag ? brushTarget(p) : null
     if (!drag) return
     const d = drag
     switch (d.kind) {
@@ -655,6 +729,9 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     if (svg.value?.hasPointerCapture(e.pointerId)) svg.value.releasePointerCapture(e.pointerId)
     if (!d) return
     switch (d.kind) {
+      case 'pan':
+        if (d.brush && Math.hypot(e.clientX - downScreen.x, e.clientY - downScreen.y) <= 3) applyBrush(toWorld(e))
+        return
       case 'vertex':
       case 'edge':
       case 'rooms':
@@ -779,6 +856,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
         editor.placing = null
         overlay.door = overlay.item = null
       } else if (editor.mode !== 'idle') cancelDrawing()
+      else if (editor.brush) stopBrush()
       else editor.select(null)
       return
     }
@@ -910,6 +988,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     onWheel,
     closeContour,
     cancelDrawing,
+    stopBrush,
     fitFloor,
   }
 }

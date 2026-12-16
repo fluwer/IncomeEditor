@@ -6,7 +6,7 @@ import type { CameraView } from '../viewer3d/scene'
 
 export type Tool = 'select' | 'multiselect' | 'move'
 export type Mode = 'idle' | 'drawPolygon' | 'drawRect' | 'editRoom'
-export type Tab = 'markup' | 'water'
+export type Tab = 'markup' | 'water' | 'textures'
 
 export type Selection =
   | { kind: 'room'; id: Id }
@@ -14,6 +14,9 @@ export type Selection =
   | { kind: 'door'; id: Id }
   | { kind: 'plan'; floor: number }
   | null
+
+/** кисть-ластик: снимает материал со стены или пола */
+export const ERASER = 'none'
 
 /** то, что пользователь тащит из палитры */
 export type Placing = { kind: 'item'; type: string } | { kind: 'door'; opening: OpeningKind } | null
@@ -49,7 +52,7 @@ function writeFlag(key: string, v: boolean): void {
 }
 
 const DISPLAY_KEY = 'editor-display'
-const DISPLAY_FLAGS = ['roomNames', 'roomSizes', 'pipes', 'plans', 'seeOnlyCurrentFloor', 'wallCutaway', 'snap'] as const
+const DISPLAY_FLAGS = ['roomNames', 'roomSizes', 'pipes', 'plans', 'textures', 'seeOnlyCurrentFloor', 'wallCutaway', 'snap'] as const
 type DisplayFlags = Partial<Record<(typeof DISPLAY_FLAGS)[number], boolean>>
 
 /** сохранённые флажки «Отображения»: только известные и только булевы, остальное — по умолчанию */
@@ -103,15 +106,22 @@ export const useEditorStore = defineStore('editor', () => {
   /** камера 3D: сохраняется при уходе в 2D и восстанавливается, если проект и этаж те же */
   const camera3d = ref<(CameraView & { projectId: Id; floor: number }) | null>(null)
   const doorDraft = ref<DoorDraft | null>(null)
+  /** кисть раздела «Текстуры»: ключ материала или ERASER; null — кисти нет */
+  const brush = ref<string | null>(null)
+  // кисть живёт только в своём разделе
+  watch(tab, (t) => {
+    if (t !== 'textures') brush.value = null
+  })
 
   // флажки меню «Отображение» — запоминаются в браузере
   const saved = readDisplay()
-  /** roomNames — названия и площади помещений (и подписи приборов), roomSizes — длины стен */
+  /** roomNames — названия и площади помещений (и подписи приборов), roomSizes — длины стен, textures — материалы стен и полов */
   const layers = reactive({
     roomNames: saved.roomNames ?? true,
     roomSizes: saved.roomSizes ?? true,
     pipes: saved.pipes ?? true,
     plans: saved.plans ?? true,
+    textures: saved.textures ?? true,
   })
   const seeOnlyCurrentFloor = ref(saved.seeOnlyCurrentFloor ?? true)
   /** 3D: высокие только дальние наружные стены, остальные срезаны — видно трубы и приборы */
@@ -135,6 +145,7 @@ export const useEditorStore = defineStore('editor', () => {
   function resetModes(): void {
     mode.value = 'idle'
     doorDraft.value = null
+    brush.value = null
     editRoomId.value = null
     drawPoints.value = []
     pipeEditItemId.value = null
@@ -190,6 +201,7 @@ export const useEditorStore = defineStore('editor', () => {
     clipboardPlan,
     camera3d,
     doorDraft,
+    brush,
     layers,
     seeOnlyCurrentFloor,
     wallCutaway,

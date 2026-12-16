@@ -6,6 +6,7 @@ import ColorPicker from 'primevue/colorpicker'
 import InputNumber from 'primevue/inputnumber'
 import Slider from 'primevue/slider'
 import * as cmd from '../core/commands'
+import { materialsFor } from '../core/materials'
 import { roomNameBase } from '../core/roomNames'
 import { edgePoints, isExteriorDoor, minOpeningWidth } from '../core/geometry/doors'
 import { applyDoorDraft, cancelDoorDraft, setDoorDraftWidth } from '../editor2d/doorDraft'
@@ -89,6 +90,14 @@ function applyArea() {
     if (d.floors[floor].plan) d.floors[floor].plan!.calibrated = true
   })
   notify.success('Масштаб этажа пересчитан по площади помещения')
+}
+
+const floorMaterials = materialsFor('floor')
+
+/** материал пола; null — не задан */
+function pickFloor(material: string | null) {
+  const r = room.value
+  if (r && (r.floorMaterial ?? null) !== material) project.run((d) => cmd.setFloorMaterial(d, r.id, material))
 }
 
 function deleteRoom() {
@@ -257,6 +266,31 @@ function deletePlan() {
           />
         </div>
         <span class="hint-text">Ввод площади меняет масштаб всего этажа: так калибруется план.</span>
+      </div>
+      <div class="kit-field">
+        <span class="kit-label">Пол</span>
+        <div class="name-chips" role="group" aria-label="Материал пола">
+          <button
+            type="button"
+            class="name-chip"
+            :class="{ 'name-chip--on': !room.floorMaterial }"
+            :aria-pressed="!room.floorMaterial"
+            @click="pickFloor(null)"
+          >
+            Не задан
+          </button>
+          <button
+            v-for="m in floorMaterials"
+            :key="m.key"
+            type="button"
+            class="name-chip"
+            :class="{ 'name-chip--on': room.floorMaterial === m.key }"
+            :aria-pressed="room.floorMaterial === m.key"
+            @click="pickFloor(m.key)"
+          >
+            {{ m.name }}
+          </button>
+        </div>
       </div>
       <div class="kit-field">
         <span class="kit-label">Цвет</span>

@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { CATALOG, catalogEntry, WATER_KIND_COLOR } from '../core/catalog'
 import { doorGeometry, openingClearances } from '../core/geometry/doors'
 import { wallPolygons } from '../core/geometry/walls'
+import { segmentMaterial, wallSegments } from '../core/geometry/wallSegments'
+import { findMaterial, MATERIALS } from '../core/materials'
 import { itemClearances } from '../core/geometry/itemClearances'
 import { centroid, outwardNormal, signedArea } from '../core/geometry/polygon'
 import { add, dist, lerp, mul, norm, perp, rotate, sub } from '../core/geometry/vec'
@@ -15,7 +17,7 @@ import { useCanvasController } from './controller'
 import DimLine from './DimLine.vue'
 import { applyDoorDraft, cancelDoorDraft } from './doorDraft'
 import { drawnPipePath } from './pipeOffset'
-import { itemIconUrl } from '../ui/itemIcons'
+import { itemIconUrl, publicUrl } from '../ui/itemIcons'
 import KeyButton from '../ui/KeyButton.vue'
 import { tokenVar } from '../ui/tokens'
 
@@ -108,6 +110,31 @@ const wallPath = computed(() => {
   return wallPolygons(doc.value, editor.floor)
     .flatMap((poly) => poly.map((ring) => 'M' + ring.map((p) => `${p.x},${p.y}`).join('L') + 'Z'))
     .join(' ')
+})
+
+// ─── Материалы ───────────────────────────────────────────────────────────
+const wallMaterials = MATERIALS.filter((m) => m.surfaces.includes('wall'))
+const floorMaterials = MATERIALS.filter((m) => m.surfaces.includes('floor'))
+
+/** участки стен с материалом: штриховка материала поверх общей, обрезанная по стенам (проёмы остаются) */
+const wallFills = computed(() => {
+  if (!editor.layers.textures || !hasRooms.value) return []
+  return wallSegments(doc.value, editor.floor)
+    .map((seg, i) => ({ key: `${i}`, quad: seg.quad, material: findMaterial(segmentMaterial(doc.value, seg)) }))
+    .filter((x) => x.material?.surfaces.includes('wall'))
+})
+
+/** полы с материалом: текстура в настоящем масштабе поверх цвета помещения */
+const floorFills = computed(() =>
+  editor.layers.textures
+    ? floorRooms.value.filter((r) => r.kind === 'room' && findMaterial(r.floorMaterial)?.surfaces.includes('floor'))
+    : [],
+)
+
+/** подсветка того, что покрасит кисть */
+const brushRoom = computed(() => {
+  const t = overlay.brush
+  return t?.kind === 'floor' ? floorRooms.value.find((r) => r.id === t.roomId) : undefined
 })
 
 const emptyOutline = computed(() => {
@@ -411,6 +438,7 @@ const marquee = computed(() => {
 })
 
 const hint = computed(() => {
+  if (editor.brush) return 'Клик по стене — материал всей стены, клик в помещении — пол. ПКМ или Esc — убрать кисть'
   if (editor.mode === 'drawPolygon')
     return 'ЛКМ — поставить точку, ПКМ — убрать последнюю, клик по первой точке — сомкнуть контур'
   if (editor.mode === 'drawRect') return 'Растяните прямоугольник ЛКМ. ПКМ — удалить последний созданный'
@@ -426,7 +454,7 @@ const hint = computed(() => {
 })
 
 const cursorClass = computed(() => {
-  if (editor.mode === 'drawPolygon' || editor.mode === 'drawRect') return 'crosshair'
+  if (editor.mode === 'drawPolygon' || editor.mode === 'drawRect' || editor.brush) return 'crosshair'
   if (editor.tool === 'move') return 'move'
   return ''
 })
@@ -466,6 +494,59 @@ const cursorClass = computed(() => {
           <rect :width="7 * k" :height="7 * k" class="hatch-bg" />
           <line x1="0" y1="0" x2="0" :y2="7 * k" class="hatch-line" :stroke-width="1.5 * k" />
         </pattern>
+        <!-- штриховка материалов стен (по мотивам ГОСТ 2.306): шаг постоянный на экране -->
+        <pattern
+          v-for="m in wallMaterials"
+          :id="`mat-wall-${m.key}`"
+          :key="m.key"
+          :width="8 * k"
+          :height="8 * k"
+          patternUnits="userSpaceOnUse"
+          :patternTransform="m.hatch === 'concrete' || m.hatch === 'aerated' ? undefined : 'rotate(45)'"
+          :style="{ '--mat': tokenVar(m.colorToken) }"
+        >
+          <rect :width="8 * k" :height="8 * k" class="mat-bg" />
+          <line v-if="m.hatch === 'brick'" x1="0" y1="0" x2="0" :y2="8 * k" class="mat-line" :stroke-width="1.2 * k" />
+          <line
+            v-if="m.hatch === 'brick'"
+            :x1="4 * k"
+            y1="0"
+            :x2="4 * k"
+            :y2="8 * k"
+            class="mat-line"
+            :stroke-width="1.2 * k"
+          />
+          <template v-if="m.hatch === 'concrete'">
+            <circle :cx="2 * k" :cy="2 * k" :r="0.8 * k" class="mat-dot" />
+            <path :d="`M ${5 * k} ${7 * k} l ${2 * k} 0 l ${-1 * k} ${-1.8 * k} Z`" class="mat-dot" />
+          </template>
+          <template v-if="m.hatch === 'aerated'">
+            <circle :cx="2 * k" :cy="2 * k" :r="0.7 * k" class="mat-dot" />
+            <circle :cx="6 * k" :cy="6 * k" :r="0.7 * k" class="mat-dot" />
+          </template>
+          <path
+            v-if="m.hatch === 'timber'"
+            :d="`M 0 ${4 * k} Q ${2 * k} ${1 * k} ${4 * k} ${4 * k} T ${8 * k} ${4 * k}`"
+            class="mat-line"
+            fill="none"
+            :stroke-width="1 * k"
+          />
+        </pattern>
+        <!-- текстура пола в настоящем масштабе; пока картинка грузится — цвет материала -->
+        <pattern
+          v-for="m in floorMaterials"
+          :id="`mat-floor-${m.key}`"
+          :key="m.key"
+          :width="m.tileSize"
+          :height="m.tileSize"
+          patternUnits="userSpaceOnUse"
+        >
+          <rect :width="m.tileSize" :height="m.tileSize" :style="{ fill: tokenVar(m.colorToken) }" />
+          <image :href="publicUrl(m.texture)" :width="m.tileSize" :height="m.tileSize" preserveAspectRatio="none" />
+        </pattern>
+        <clipPath id="walls-clip">
+          <path :d="wallPath" clip-rule="evenodd" />
+        </clipPath>
         <!-- иконки приборов: белый рисунок как маска, цвет задаёт заливка -->
         <mask v-for="e in CATALOG" :id="`item-icon-${e.key}`" :key="e.key" maskContentUnits="objectBoundingBox">
           <image :href="itemIconUrl(e.key)" width="1" height="1" preserveAspectRatio="xMidYMid meet" />
@@ -527,8 +608,28 @@ const cursorClass = computed(() => {
         :data-id="r.id"
       />
 
+      <!-- материал пола поверх цвета помещения; клики проходят к помещению -->
+      <polygon
+        v-for="r in floorFills"
+        :key="`floor-${r.id}`"
+        :points="pts(r.vertices)"
+        :fill="`url(#mat-floor-${r.floorMaterial})`"
+        class="floor-fill"
+      />
+
       <!-- стены: холст минус помещения и проёмы; клики проходят к холсту под ними -->
       <path v-if="wallPath" :d="wallPath" class="walls" fill-rule="evenodd" :opacity="wallsOpacity" />
+      <g v-if="wallFills.length && wallPath" clip-path="url(#walls-clip)" class="wall-fills" :opacity="wallsOpacity">
+        <polygon v-for="w in wallFills" :key="w.key" :points="pts(w.quad)" :fill="`url(#mat-wall-${w.material!.key})`" />
+      </g>
+
+      <!-- что покрасит кисть -->
+      <g v-if="editor.brush && overlay.brush" class="brush-target" :class="{ same: overlay.brush.same }">
+        <template v-if="overlay.brush.kind === 'wall'">
+          <polygon v-for="(q, i) in overlay.brush.quads" :key="i" :points="pts(q)" />
+        </template>
+        <polygon v-else-if="brushRoom" :points="pts(brushRoom.vertices)" />
+      </g>
       <text
         v-if="emptyOutline && editor.layers.roomNames"
         :x="emptyOutline.x"
@@ -907,6 +1008,14 @@ const cursorClass = computed(() => {
           <KeyButton size="small" severity="secondary" label="Отмена" action="cancel" @click="cancelDoorDraft" />
         </template>
         <KeyButton
+          v-if="editor.brush"
+          size="small"
+          severity="secondary"
+          label="Готово"
+          action="cancel"
+          @click="ctl.stopBrush"
+        />
+        <KeyButton
           v-if="editor.pipeEditItemId"
           size="small"
           severity="secondary"
@@ -972,6 +1081,38 @@ const cursorClass = computed(() => {
 .walls {
   fill: url(#wall-hatch);
   pointer-events: none;
+}
+.floor-fill {
+  opacity: 0.75;
+  pointer-events: none;
+}
+.wall-fills {
+  pointer-events: none;
+}
+.mat-bg {
+  fill: color-mix(in srgb, var(--mat) 22%, var(--plan-wall));
+}
+.mat-line {
+  stroke: var(--mat);
+}
+.mat-dot {
+  fill: var(--mat);
+}
+.brush-target {
+  pointer-events: none;
+  fill: color-mix(in srgb, var(--accent) 22%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.brush-target polygon {
+  vector-effect: non-scaling-stroke;
+}
+/* там уже этот материал — подсветка тише */
+.brush-target.same {
+  fill: none;
+  stroke-dasharray: 4 3;
 }
 .hatch-bg {
   fill: var(--plan-wall);

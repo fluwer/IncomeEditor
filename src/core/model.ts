@@ -23,6 +23,13 @@ export interface Room {
   color: string
   /** полигон, нормализованный по часовой стрелке (на экране) */
   vertices: Vertex[]
+  /** материал пола — ключ из MATERIALS (materials.ts); нет — не задан */
+  floorMaterial?: string
+  /**
+   * Материал стены за ребром: edgeKey(v1, v2) → ключ материала. Стена — конструкция целиком,
+   * поэтому кисть ставит один материал рёбрам по обе стороны стены (wallGroupAt).
+   */
+  wallMaterials?: Record<Id, string>
 }
 
 /** Подложка-план этажа. Картинка лежит в assets по assetId. */

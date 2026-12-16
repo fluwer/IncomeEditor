@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { CATALOG } from '../core/catalog'
-import { useEditorStore, type Placing } from '../stores/editor'
+import { materialsFor, type Material } from '../core/materials'
+import { ERASER, useEditorStore, type Placing } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { notify } from './notify'
 import PlanCard from './PlanCard.vue'
-import { itemIconUrl } from './itemIcons'
+import { itemIconUrl, publicUrl } from './itemIcons'
 import KeyButton from './KeyButton.vue'
 import { tokenVar } from './tokens'
 
@@ -24,8 +25,21 @@ function startPlacing(e: PointerEvent, placing: Placing) {
   editor.placing = placing
 }
 
+/** кисть материала: повторный клик по той же плитке выключает её */
+function toggleBrush(key: string) {
+  if (editor.view === '3d') return notify.warning('Материалы накладываются в 2D-режиме')
+  editor.brush = editor.brush === key ? null : key
+}
 
-const TITLES = { markup: 'Разметка', water: 'Водоснабжение' } as const
+const wallMaterials = materialsFor('wall')
+const floorMaterials = materialsFor('floor')
+const materialTip = (m: Material) => `${m.name}, λ = ${m.conductivity} Вт/(м·К)`
+const swatchStyle = (m: Material) => ({
+  backgroundColor: tokenVar(m.colorToken),
+  backgroundImage: `url(${publicUrl(m.texture)})`,
+})
+
+const TITLES = { markup: 'Разметка', water: 'Водоснабжение', textures: 'Текстуры' } as const
 
 const stubs = [
   { label: 'Радиатор', icon: 'pi pi-bars' },
@@ -79,6 +93,53 @@ const stubs = [
             <span :class="s.icon" class="tile-icon" />
             <span>{{ s.label }}</span>
           </div>
+        </div>
+      </template>
+
+      <template v-else-if="editor.tab === 'textures'">
+        <div class="section-label">Стены — клик по стене</div>
+        <div class="tiles">
+          <button
+            v-for="m in wallMaterials"
+            :key="m.key"
+            v-tooltip.bottom="materialTip(m)"
+            type="button"
+            class="tile tile--brush"
+            :class="{ 'tile--active': editor.brush === m.key }"
+            :aria-pressed="editor.brush === m.key"
+            @click="toggleBrush(m.key)"
+          >
+            <span class="tile-swatch" :style="swatchStyle(m)" />
+            <span>{{ m.name }}</span>
+          </button>
+        </div>
+
+        <div class="section-label">Полы — клик в помещении</div>
+        <div class="tiles">
+          <button
+            v-for="m in floorMaterials"
+            :key="m.key"
+            v-tooltip.bottom="materialTip(m)"
+            type="button"
+            class="tile tile--brush"
+            :class="{ 'tile--active': editor.brush === m.key }"
+            :aria-pressed="editor.brush === m.key"
+            @click="toggleBrush(m.key)"
+          >
+            <span class="tile-swatch" :style="swatchStyle(m)" />
+            <span>{{ m.name }}</span>
+          </button>
+          <button
+            v-tooltip.bottom="'Снять материал со стены или пола'"
+            type="button"
+            class="tile tile--brush"
+            :class="{ 'tile--active': editor.brush === ERASER }"
+            :aria-pressed="editor.brush === ERASER"
+            @click="toggleBrush(ERASER)"
+          >
+            <span class="tile-swatch tile-swatch--none pi pi-eraser" />
+            <span>Без материала</span>
+          </button>
         </div>
       </template>
 
@@ -227,6 +288,31 @@ const stubs = [
   height: 7px;
   flex-shrink: 0;
   border-radius: 50%;
+}
+.tile--brush {
+  cursor: pointer;
+  font-family: inherit;
+}
+.tile--active,
+.tile--active:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.tile-swatch {
+  width: 44px;
+  height: 30px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background-size: cover;
+  background-position: center;
+}
+.tile-swatch--none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-lg);
+  color: var(--text-muted);
 }
 .tile-icon {
   height: 18px;

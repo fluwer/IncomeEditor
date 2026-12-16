@@ -112,6 +112,7 @@ const fullscreenLabel = computed(() =>
           <label class="check"><Checkbox v-model="editor.layers.roomSizes" binary />Размеры помещений</label>
           <label class="check"><Checkbox v-model="editor.layers.pipes" binary />Трубы</label>
           <label class="check"><Checkbox v-model="editor.layers.plans" binary />Планы</label>
+          <label class="check"><Checkbox v-model="editor.layers.textures" binary />Текстуры стен и полов</label>
           <label class="check"><Checkbox v-model="editor.seeOnlyCurrentFloor" binary />В 3D только текущий этаж</label>
           <label class="check"><Checkbox v-model="editor.wallCutaway" binary />Высота стен с обрезкой</label>
           <label class="check"><Checkbox v-model="editor.snap.enabled" binary />Привязка к сетке 5 см</label>

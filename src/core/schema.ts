@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { CATALOG } from './catalog'
 import type { ProjectDoc } from './model'
+import { pruneRoomMaterials } from './roomMaterials'
 
 const vec2 = z.object({ x: z.number(), y: z.number() })
 const kind = z.enum(['cold', 'hot', 'recirc'])
@@ -41,6 +42,9 @@ export const projectSchema = z.object({
       name: z.string(),
       color: z.string(),
       vertices: z.array(vec2.extend({ id: z.string() })),
+      // материалы появились позже — у старых проектов их нет, и это значит «не задан»
+      floorMaterial: z.string().optional(),
+      wallMaterials: z.record(z.string(), z.string()).optional(),
     }),
   ),
   doors: z.array(
@@ -116,6 +120,8 @@ export function parseProject(data: unknown): ProjectDoc {
     item.height ??= std?.height ?? 0.3
     item.elevation ??= std?.elevation ?? 0
   }
+  // материалы, которых больше нет в каталоге, и материалы пропавших рёбер не тянем дальше
+  for (const room of doc.rooms) pruneRoomMaterials(room)
   return doc as ProjectDoc
 }
 

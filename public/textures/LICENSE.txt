@@ -1,0 +1,9 @@
+Текстуры материалов — Poly Haven (https://polyhaven.com), лицензия CC0 (общественное достояние).
+Взяты карты diffuse 1K и уменьшены до 512×512.
+
+brick.jpg     Red Brick 03         https://polyhaven.com/a/red_brick_03
+concrete.jpg  Concrete Wall 008    https://polyhaven.com/a/concrete_wall_008
+aerated.jpg   Concrete Block Wall  https://polyhaven.com/a/concrete_block_wall
+timber.jpg    Raw Plank Wall       https://polyhaven.com/a/raw_plank_wall
+parquet.jpg   Herringbone Parquet  https://polyhaven.com/a/herringbone_parquet
+tiles.jpg     Interior Tiles       https://polyhaven.com/a/interior_tiles

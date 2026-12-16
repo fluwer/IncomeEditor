@@ -15,7 +15,9 @@ import { area, centroid, ensureClockwise, isClockwise, outwardNormal, pointInPol
 import { alignToPoints, snapToGrid } from './geometry/snap'
 import { closestOnSegment, cross, dot, sub } from './geometry/vec'
 import { cutawayWalls, wallPolygons } from './geometry/walls'
-import { createEmptyProject, type Vec2 } from './model'
+import { wallGroupAt, wallSegments } from './geometry/wallSegments'
+import { edgeKey, wallMaterialOf } from './roomMaterials'
+import { createEmptyProject, type Room, type Vec2 } from './model'
 import { autoRoute, pipeLength } from './pipes/routing'
 import { floorArea, outgoingPipe } from './queries'
 import { parseProject } from './schema'
@@ -700,5 +702,105 @@ describe('расстояния от прибора до стен', () => {
     ]
     const right = itemClearances(room, { x: 1, y: 3 }, 0, 0.4, 0.4).find((c) => c.to.x > c.from.x + 1e-9)
     expect(right?.length).toBeCloseTo(0.8)
+  })
+})
+
+describe('материалы стен и полов', () => {
+  /** индекс ребра комнаты, у которого обе вершины подходят под условие */
+  const edgeWhere = (room: Room, ok: (p: Vec2) => boolean): number => {
+    const n = room.vertices.length
+    return room.vertices.findIndex((v, i) => ok(v) && ok(room.vertices[(i + 1) % n]))
+  }
+  const materialAt = (room: Room, i: number) =>
+    wallMaterialOf(room, room.vertices[i].id, room.vertices[(i + 1) % room.vertices.length].id)
+
+  it('участки стен: перегородка между комнатами и наружные стены с толщиной и длиной', () => {
+    const { doc } = twoRooms()
+    const segs = wallSegments(doc, 1)
+    // у каждой комнаты 3 наружные стены, между ними одна перегородка
+    expect(segs).toHaveLength(7)
+    const inner = segs.filter((s) => !s.exterior)
+    expect(inner).toHaveLength(1)
+    expect(inner[0].thickness).toBeCloseTo(0.2)
+    expect(inner[0].length).toBeCloseTo(6)
+    expect(segs.filter((s) => s.exterior).every((s) => Math.abs(s.thickness - 0.1) < 1e-9)).toBe(true)
+  })
+
+  it('кисть по перегородке красит её с обеих сторон, фасад не трогает', () => {
+    const { doc, a, b } = twoRooms()
+    cmd.paintWall(doc, 1, { x: 5, y: 3 }, 'brick')
+    expect(materialAt(a, edgeWhere(a, (p) => p.x === 4.9))).toBe('brick')
+    expect(materialAt(b, edgeWhere(b, (p) => p.x === 5.1))).toBe('brick')
+    expect(doc.rooms[0].wallMaterials).toBeUndefined()
+  })
+
+  it('кисть по наружной стене красит весь фасад: холст и обе комнаты за ним', () => {
+    const { doc, a, b } = twoRooms()
+    cmd.paintWall(doc, 1, { x: 2, y: -0.05 }, 'aerated')
+    const outline = doc.rooms[0]
+    expect(materialAt(outline, edgeWhere(outline, (p) => p.y === -0.1))).toBe('aerated')
+    expect(materialAt(a, edgeWhere(a, (p) => p.y === 0))).toBe('aerated')
+    expect(materialAt(b, edgeWhere(b, (p) => p.y === 0))).toBe('aerated')
+    expect(wallGroupAt(doc, 1, { x: 2, y: -0.05 })!.edges).toHaveLength(3)
+    // снять материал
+    cmd.paintWall(doc, 1, { x: 2, y: -0.05 }, null)
+    expect(a.wallMaterials).toBeUndefined()
+    expect(outline.wallMaterials).toBeUndefined()
+  })
+
+  it('кисть мимо стены и чужой материал — отказ', () => {
+    const { doc } = twoRooms()
+    expect(() => cmd.paintWall(doc, 1, { x: 2, y: 3 }, 'brick')).toThrow(cmd.UserError)
+    expect(() => cmd.paintWall(doc, 1, { x: 5, y: 3 }, 'parquet')).toThrow(cmd.UserError)
+    expect(() => cmd.paintWall(doc, 1, { x: 5, y: 3 }, 'нет такого')).toThrow(cmd.UserError)
+  })
+
+  it('пол: только у помещения и только материалом пола', () => {
+    const { doc, a } = twoRooms()
+    cmd.setFloorMaterial(doc, a.id, 'parquet')
+    expect(a.floorMaterial).toBe('parquet')
+    expect(() => cmd.setFloorMaterial(doc, a.id, 'brick')).toThrow(cmd.UserError)
+    expect(() => cmd.setFloorMaterial(doc, doc.rooms[0].id, 'tile')).toThrow(cmd.UserError)
+    cmd.setFloorMaterial(doc, a.id, null)
+    expect(a.floorMaterial).toBeUndefined()
+  })
+
+  it('точка на стене делит её на две из того же материала, удаление точки склеивает', () => {
+    const { doc, a } = twoRooms()
+    cmd.paintWall(doc, 1, { x: 5, y: 3 }, 'brick')
+    const i = edgeWhere(a, (p) => p.x === 4.9)
+    const id = cmd.insertVertex(doc, a.id, i, { x: 4.9, y: 3 })
+    const halves = a.vertices.map((_, k) => k).filter((k) => [a.vertices[k].id, a.vertices[(k + 1) % a.vertices.length].id].includes(id))
+    expect(halves.map((k) => materialAt(a, k))).toEqual(['brick', 'brick'])
+    cmd.removeVertex(doc, a.id, id)
+    expect(materialAt(a, edgeWhere(a, (p) => p.x === 4.9))).toBe('brick')
+    expect(Object.keys(a.wallMaterials!)).toHaveLength(1)
+  })
+
+  it('после правки геометрии материалы пропавших рёбер убираются', () => {
+    const { doc, a } = twoRooms()
+    a.wallMaterials = { [edgeKey('нет', 'такого')]: 'brick' }
+    cmd.finalizeGeometry(doc, [a.id])
+    expect(a.wallMaterials).toBeUndefined()
+  })
+
+  it('копия холста уносит материалы фасада на новые рёбра', () => {
+    const { doc } = twoRooms()
+    cmd.paintWall(doc, 1, { x: 2, y: -0.05 }, 'brick')
+    const copy = cmd.pasteOutline(doc, 2, doc.rooms[0])
+    expect(materialAt(copy, edgeWhere(copy, (p) => p.y === -0.1))).toBe('brick')
+    expect(Object.keys(copy.wallMaterials!)).toHaveLength(1)
+  })
+
+  it('старый проект без материалов читается; неизвестный материал отбрасывается', () => {
+    const { doc, a } = twoRooms()
+    cmd.paintWall(doc, 1, { x: 5, y: 3 }, 'brick')
+    cmd.setFloorMaterial(doc, a.id, 'tile')
+    expect(parseProject(JSON.parse(JSON.stringify(doc)))).toEqual(doc)
+    const raw = JSON.parse(JSON.stringify(doc))
+    raw.rooms[1].floorMaterial = 'мрамор'
+    for (const r of raw.rooms) if (r.wallMaterials) for (const k in r.wallMaterials) r.wallMaterials[k] = 'мрамор'
+    const parsed = parseProject(raw)
+    expect(parsed.rooms.every((r) => r.floorMaterial === undefined && r.wallMaterials === undefined)).toBe(true)
   })
 })

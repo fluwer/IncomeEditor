@@ -472,6 +472,15 @@ p {
   --item-hot: var(--water-hot);
   --item-recirc: var(--data-orange);
 
+  /* Материалы стен и полов: штриховка на плане, образец в палитре, цвет в 3D до загрузки текстуры */
+  --mat-brick: #c2410c;              /* orange-700 */
+  --mat-concrete: #a1a1aa;           /* zinc-400 */
+  --mat-aerated: #e7e5e4;            /* stone-200 */
+  --mat-timber: #b45309;             /* amber-700 */
+  --mat-screed: #78716c;             /* stone-500 */
+  --mat-parquet: #d97706;            /* amber-600 */
+  --mat-tile: #94a3b8;               /* slate-400 */
+
   /* «Стекло»: панели лежат поверх сцены — карточки полупрозрачные с размытием фона */
   --glass-bg: color-mix(in srgb, var(--surface-dark) 72%, transparent);
   --glass-bg-strong: color-mix(in srgb, var(--surface-darkest) 80%, transparent);

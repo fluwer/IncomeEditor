@@ -22,6 +22,7 @@ Vue 3 `<script setup>` + TypeScript (strict) + Vite, Pinia, PrimeVue 4 + Tailwin
 ### Document and commands (`src/core/`)
 - The project is a plain JSON document (`model.ts`): metres, plan Y axis points **down**, angles in degrees clockwise. 2D and 3D are both rendered from it; nothing else is stored.
 - `core/` has no Vue imports and is covered by `core.test.ts`. Geometry helpers live in `core/geometry/` (`vec`, `polygon`, `polyline`, `doors`, `walls`, `openings`, `itemClearances`, `snap`), pipe routing in `core/pipes/routing.ts`, lookups in `queries.ts`, the fixture catalog in `catalog.ts`.
+- Materials (`materials.ts`, keys only in the doc): `Room.floorMaterial` and `Room.wallMaterials` — a wall has no entity of its own, so its material lives on room/outline edges keyed by `edgeKey(v1, v2)` (unordered pair, survives `ensureClockwise`; helpers in `roomMaterials.ts`). `geometry/wallSegments.ts` pairs facing edges across a wall (`wallSegments`: thickness, length, exterior — the base for future heat-loss calc); `cmd.paintWall` paints the whole connected wall on both sides (`wallGroupAt`). Commands that add, remove or re-id vertices must carry edge materials along (see `insertVertex`, `removeVertex`, `pasteOutline`, `finalizeGeometry`).
 - Every document change is a function in `commands.ts` that mutates the doc it is given. A refusal caused by the user is `fail('…')` → `UserError`; the store shows it as a toast. Add a test for every new command.
 
 ### History (`src/stores/project.ts`)
@@ -36,7 +37,7 @@ Never mutate `project.doc` outside these.
 Files and drafts go through `parseProject` / `parseProjectFile`. A new document field must be **optional** in the zod schema and filled in `parseProject` (see item `width`/`depth`/`height`/`elevation`), so projects saved earlier still open.
 
 ### Editor state (`src/stores/editor.ts`)
-UI state that is not part of the document: view, floor, tool, mode, selection, layers, 2D camera, 3D camera, clipboards, `stageInsets`. Display settings and the collapsed palette are remembered in `localStorage` (wrap every access in try/catch).
+UI state that is not part of the document: view, floor, tool, mode, selection, layers, 2D camera, 3D camera, clipboards, `stageInsets`, the material `brush` (section «Текстуры»; `ERASER` removes; cleared by `resetModes` and on leaving the section). Display settings and the collapsed palette are remembered in `localStorage` (wrap every access in try/catch).
 
 Editor settings shared by all projects (the room-name list the room panel picks from with chips; defaults and cleanup in `core/roomNames.ts`) live in `src/stores/settings.ts`, also in `localStorage`; the dialog is `ui/SettingsDialog.vue`, opened from the gear in `TopBar`. Room names come only from that list: `cmd.nameRoom` numbers repeats on a floor («Спальня 2»).
 
@@ -48,6 +49,7 @@ Editor settings shared by all projects (the room-name list the room panel picks 
 ### 3D (`src/viewer3d/`)
 - `Scene3D` (`scene.ts`) rebuilds from the document; `Viewer3D.vue` is the Vue wrapper (lazy-loaded chunk with three.js).
 - Fixture models (`models.ts`) are fitted to the item's own width × depth × height on three axes and placed at its `elevation`.
+- Materials: `textures.ts` caches textures (`tileSize` = metres per image). Wall side faces get the material of the edge they lie on (`wallSkin` / `skinSides` in `scene.ts`); wall UVs are in metres with v = height above the floor, so masonry over openings lines up.
 - Picking uses `userData.itemId` on item groups and pipe meshes; the outline is an `OutlinePass` in the composer.
 - Route editing exists only in 2D.
 
