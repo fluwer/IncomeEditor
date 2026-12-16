@@ -12,7 +12,14 @@ export function bindToast(instance: ToastServiceMethods): void {
 
 type Severity = 'success' | 'info' | 'warn' | 'error'
 
+/** то же уведомление, пока оно ещё на экране, не повторяем: серия кликов не складывает стопку */
+const shownUntil = new Map<string, number>()
+
 function show(severity: Severity, summary: string, life: number): void {
+  const key = `${severity}|${summary}`
+  const now = Date.now()
+  if ((shownUntil.get(key) ?? 0) > now) return
+  shownUntil.set(key, now + life)
   toast?.add({ severity, summary, life })
 }
 

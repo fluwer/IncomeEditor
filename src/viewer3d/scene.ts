@@ -14,6 +14,7 @@ import { openingBands } from '../core/geometry/openings'
 import { offsetPolyline } from '../core/geometry/polyline'
 import { add, closestOnSegment, cross, dist, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
 import { cutawayWalls, farOutlineEdges, wallPolygons, type PolygonWithHoles } from '../core/geometry/walls'
+import { wallMasses, wallMaterialAt, wallSegments } from '../core/geometry/wallSegments'
 import { findMaterial } from '../core/materials'
 import type { Door, Item, Pipe, ProjectDoc, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor } from '../core/pipes/routing'
@@ -620,25 +621,35 @@ type WallSkin = (c: Vec2, dir: Vec2) => THREE.Material | null
 /** грань лежит на ребре, если до него меньше этого, м */
 const ON_EDGE = 0.01
 
-/** материалы стен этажа: грань стены берёт материал ребра помещения или холста, на котором лежит */
+/**
+ * Материалы стен этажа. Грань стены берёт материал ребра помещения или холста, на котором лежит;
+ * остальные грани (откосы проёмов, грани массивов и стыков) — материал куска стены, в котором лежат.
+ */
 function wallSkin(doc: ProjectDoc, floor: number): WallSkin | null {
   const mats = new Map<string, THREE.Material>()
+  const materialOf = (key: string | undefined): THREE.Material | null => {
+    const m = findMaterial(key)
+    if (!m?.surfaces.includes('wall')) return null
+    let mat = mats.get(m.key)
+    if (!mat) mats.set(m.key, (mat = surfaceMaterial(m, { roughness: 0.85 })))
+    return mat
+  }
   const painted: { a: Vec2; b: Vec2; dir: Vec2; mat: THREE.Material }[] = []
   for (const room of roomsOnFloor(doc, floor)) {
     const n = room.vertices.length
     for (let i = 0; i < n; i++) {
       const a = room.vertices[i]
       const b = room.vertices[(i + 1) % n]
-      const m = findMaterial(wallMaterialOf(room, a.id, b.id))
-      if (!m?.surfaces.includes('wall')) continue
-      let mat = mats.get(m.key)
-      if (!mat) mats.set(m.key, (mat = surfaceMaterial(m, { roughness: 0.85 })))
-      painted.push({ a, b, dir: norm(sub(b, a)), mat })
+      const mat = materialOf(wallMaterialOf(room, a.id, b.id))
+      if (mat) painted.push({ a, b, dir: norm(sub(b, a)), mat })
     }
   }
   if (!painted.length) return null
+  const segments = wallSegments(doc, floor)
+  const masses = wallMasses(doc, floor, segments)
   return (c, dir) =>
-    painted.find((e) => Math.abs(cross(dir, e.dir)) < 0.05 && closestOnSegment(c, e.a, e.b).dist < ON_EDGE)?.mat ?? null
+    painted.find((e) => Math.abs(cross(dir, e.dir)) < 0.05 && closestOnSegment(c, e.a, e.b).dist < ON_EDGE)?.mat ??
+    materialOf(wallMaterialAt(doc, c, segments, masses, ON_EDGE))
 }
 
 /**

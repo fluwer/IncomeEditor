@@ -18,7 +18,8 @@ const fromMulti = (mp: MultiPolygon): PolygonWithHoles[] => mp.map((poly) => pol
 /** Полигон с дырками: [внешний контур, ...дырки] */
 export type PolygonWithHoles = Vec2[][]
 
-function wallMultiPolygon(doc: ProjectDoc, floor: number): MultiPolygon {
+/** стены этажа в формате polygon-clipping (для дальнейших булевых операций) */
+export function wallMultiPolygon(doc: ProjectDoc, floor: number): MultiPolygon {
   const outline = outlineOf(doc, floor)
   if (!outline || outline.vertices.length < 3) return []
   const cutters: ClipPolygon[] = roomsOnFloor(doc, floor)

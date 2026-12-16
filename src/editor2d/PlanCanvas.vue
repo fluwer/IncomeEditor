@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { CATALOG, catalogEntry, WATER_KIND_COLOR } from '../core/catalog'
 import { doorGeometry, openingClearances } from '../core/geometry/doors'
 import { wallPolygons } from '../core/geometry/walls'
-import { segmentMaterial, wallSegments } from '../core/geometry/wallSegments'
+import { massMaterial, segmentMaterial, wallMasses, wallSegments } from '../core/geometry/wallSegments'
+import type { PolygonWithHoles } from '../core/geometry/walls'
 import { findMaterial, MATERIALS } from '../core/materials'
 import { itemClearances } from '../core/geometry/itemClearances'
 import { centroid, outwardNormal, signedArea } from '../core/geometry/polygon'
@@ -116,12 +117,25 @@ const wallPath = computed(() => {
 const wallMaterials = MATERIALS.filter((m) => m.surfaces.includes('wall'))
 const floorMaterials = MATERIALS.filter((m) => m.surfaces.includes('floor'))
 
-/** участки стен с материалом: штриховка материала поверх общей, обрезанная по стенам (проёмы остаются) */
+/** полигон с дырками → путь SVG (рисуется с fill-rule="evenodd") */
+const ringsPath = (poly: PolygonWithHoles) => poly.map((ring) => 'M' + ring.map((p) => `${p.x},${p.y}`).join('L') + 'Z').join(' ')
+
+/**
+ * Стены с материалом: участки и куски вне них (углы, стыки, массивы) — штриховка материала
+ * поверх общей, обрезанная по стенам (проёмы остаются). Углы и стыки берут материал соседей.
+ */
 const wallFills = computed(() => {
   if (!editor.layers.textures || !hasRooms.value) return []
-  return wallSegments(doc.value, editor.floor)
-    .map((seg, i) => ({ key: `${i}`, quad: seg.quad, material: findMaterial(segmentMaterial(doc.value, seg)) }))
-    .filter((x) => x.material?.surfaces.includes('wall'))
+  const segments = wallSegments(doc.value, editor.floor)
+  const fills = [
+    ...segments.map((seg, i) => ({ key: `s${i}`, d: ringsPath([seg.quad]), material: findMaterial(segmentMaterial(doc.value, seg)) })),
+    ...wallMasses(doc.value, editor.floor, segments).map((mass, i) => ({
+      key: `m${i}`,
+      d: ringsPath(mass.polygon),
+      material: findMaterial(massMaterial(doc.value, mass, segments)),
+    })),
+  ]
+  return fills.filter((x) => x.material?.surfaces.includes('wall'))
 })
 
 /** полы с материалом: текстура в настоящем масштабе поверх цвета помещения */
@@ -620,13 +634,19 @@ const cursorClass = computed(() => {
       <!-- стены: холст минус помещения и проёмы; клики проходят к холсту под ними -->
       <path v-if="wallPath" :d="wallPath" class="walls" fill-rule="evenodd" :opacity="wallsOpacity" />
       <g v-if="wallFills.length && wallPath" clip-path="url(#walls-clip)" class="wall-fills" :opacity="wallsOpacity">
-        <polygon v-for="w in wallFills" :key="w.key" :points="pts(w.quad)" :fill="`url(#mat-wall-${w.material!.key})`" />
+        <path
+          v-for="w in wallFills"
+          :key="w.key"
+          :d="w.d"
+          fill-rule="evenodd"
+          :fill="`url(#mat-wall-${w.material!.key})`"
+        />
       </g>
 
       <!-- что покрасит кисть -->
       <g v-if="editor.brush && overlay.brush" class="brush-target" :class="{ same: overlay.brush.same }">
-        <template v-if="overlay.brush.kind === 'wall'">
-          <polygon v-for="(q, i) in overlay.brush.quads" :key="i" :points="pts(q)" />
+        <template v-if="overlay.brush.kind === 'wall' || overlay.brush.kind === 'joint'">
+          <path v-for="(poly, i) in overlay.brush.polygons" :key="i" :d="ringsPath(poly)" fill-rule="evenodd" />
         </template>
         <polygon v-else-if="brushRoom" :points="pts(brushRoom.vertices)" />
       </g>
@@ -1106,7 +1126,8 @@ const cursorClass = computed(() => {
   vector-effect: non-scaling-stroke;
   stroke-linejoin: round;
 }
-.brush-target polygon {
+.brush-target polygon,
+.brush-target path {
   vector-effect: non-scaling-stroke;
 }
 /* там уже этот материал — подсветка тише */

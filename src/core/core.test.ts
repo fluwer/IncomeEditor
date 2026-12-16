@@ -15,9 +15,9 @@ import { area, centroid, ensureClockwise, isClockwise, outwardNormal, pointInPol
 import { alignToPoints, snapToGrid } from './geometry/snap'
 import { closestOnSegment, cross, dot, sub } from './geometry/vec'
 import { cutawayWalls, wallPolygons } from './geometry/walls'
-import { wallGroupAt, wallSegments } from './geometry/wallSegments'
+import { massMaterial, wallGroupAt, wallMasses, wallSegments } from './geometry/wallSegments'
 import { edgeKey, wallMaterialOf } from './roomMaterials'
-import { createEmptyProject, type Room, type Vec2 } from './model'
+import { createEmptyProject, type EdgeRef, type Room, type Vec2 } from './model'
 import { autoRoute, pipeLength } from './pipes/routing'
 import { floorArea, outgoingPipe } from './queries'
 import { parseProject } from './schema'
@@ -802,5 +802,82 @@ describe('материалы стен и полов', () => {
     for (const r of raw.rooms) if (r.wallMaterials) for (const k in r.wallMaterials) r.wallMaterials[k] = 'мрамор'
     const parsed = parseProject(raw)
     expect(parsed.rooms.every((r) => r.floorMaterial === undefined && r.wallMaterials === undefined)).toBe(true)
+  })
+})
+
+describe('материалы: углы, стыки и толстые массивы', () => {
+  /** массив, внутри которого точка */
+  const massAt = (doc: ReturnType<typeof twoRooms>['doc'], p: Vec2) =>
+    wallMasses(doc, 1).find((m) => pointInPolygon(p, m.polygon[0]))!
+  const edgeLength = (doc: ReturnType<typeof twoRooms>['doc'], e: EdgeRef) => {
+    const room = doc.rooms.find((r) => r.id === e.roomId)!
+    const a = room.vertices.find((v) => v.id === e.v1)!
+    const b = room.vertices.find((v) => v.id === e.v2)!
+    return Math.hypot(b.x - a.x, b.y - a.y)
+  }
+
+  /** холст 10×6, комната A и узкая комната C: справа от C массив 1.3 м — толще MAX_WALL_THICKNESS */
+  function thickBlock() {
+    const doc = createEmptyProject('p', 'Тест')
+    cmd.createRoom(doc, 1, rect(-0.1, -0.1, 10.2, 6.2))
+    const a = cmd.createRoom(doc, 1, rect(0, 0, 4.9, 6))
+    const c = cmd.createRoom(doc, 1, rect(5.1, 0, 3.7, 6))
+    return { doc, a, c }
+  }
+
+  /** четыре комнаты крестом: в центре стык, у которого нет своих рёбер */
+  function fourRooms() {
+    const doc = createEmptyProject('p', 'Тест')
+    cmd.createRoom(doc, 1, rect(-0.1, -0.1, 10.2, 10.2))
+    for (const [x, y] of [
+      [0, 0],
+      [5.1, 0],
+      [0, 5.1],
+      [5.1, 5.1],
+    ])
+      cmd.createRoom(doc, 1, rect(x, y, 4.9, 4.9))
+    return doc
+  }
+
+  it('вне участков остаются углы и Т-стыки, без щелей-обрезков', () => {
+    const { doc } = twoRooms()
+    // 4 угла холста и 2 стыка перегородки с фасадами
+    expect(wallMasses(doc, 1)).toHaveLength(6)
+    // угол лежит только на рёбрах холста
+    const corner = massAt(doc, { x: -0.05, y: -0.05 })
+    expect(corner.edges.every((e) => e.roomId === doc.rooms[0].id)).toBe(true)
+  })
+
+  it('толстый массив красится кистью: его грани получают материал', () => {
+    const { doc, c } = thickBlock()
+    const block = massAt(doc, { x: 9.5, y: 3 })
+    // грань комнаты C (6 м) и рёбра холста
+    expect(block.edges.some((e) => e.roomId === c.id && Math.abs(edgeLength(doc, e) - 6) < 1e-9)).toBe(true)
+    cmd.paintWall(doc, 1, { x: 9.5, y: 3 }, 'brick')
+    const i = c.vertices.findIndex((v, k) => v.x === 8.8 && c.vertices[(k + 1) % 4].x === 8.8)
+    expect(wallMaterialOf(c, c.vertices[i].id, c.vertices[(i + 1) % 4].id)).toBe('brick')
+    expect(massMaterial(doc, massAt(doc, { x: 9.5, y: 3 }), wallSegments(doc, 1))).toBe('brick')
+  })
+
+  it('угол фасада берёт материал фасада сам', () => {
+    const { doc } = twoRooms()
+    cmd.paintWall(doc, 1, { x: 2, y: -0.05 }, 'aerated')
+    const segs = wallSegments(doc, 1)
+    expect(massMaterial(doc, massAt(doc, { x: -0.05, y: -0.05 }), segs)).toBe('aerated')
+    // стык перегородки с верхним фасадом лежит на ребре фасада
+    expect(massMaterial(doc, massAt(doc, { x: 5, y: -0.05 }), segs)).toBe('aerated')
+    // у нижнего угла фасад не покрашен — материала нет
+    expect(massMaterial(doc, massAt(doc, { x: -0.05, y: 6.05 }), segs)).toBeUndefined()
+  })
+
+  it('стык без своих рёбер окрашивается по соседним стенам, кистью не берётся', () => {
+    const doc = fourRooms()
+    const center = massAt(doc, { x: 5, y: 5 })
+    expect(center.edges).toHaveLength(0)
+    expect(wallGroupAt(doc, 1, { x: 5, y: 5 })!.edges).toHaveLength(0)
+    expect(() => cmd.paintWall(doc, 1, { x: 5, y: 5 }, 'brick')).toThrow(cmd.UserError)
+    cmd.paintWall(doc, 1, { x: 5, y: 2 }, 'brick')
+    cmd.paintWall(doc, 1, { x: 2, y: 5 }, 'brick')
+    expect(massMaterial(doc, massAt(doc, { x: 5, y: 5 }), wallSegments(doc, 1))).toBe('brick')
   })
 })

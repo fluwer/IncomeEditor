@@ -7,6 +7,7 @@ import { findDoorPlacement, minOpeningWidth, resizeDoorFromEnd, type DoorPlaceme
 import { bbox, centroid } from '../core/geometry/polygon'
 import { alignToPoints, snapToGrid } from '../core/geometry/snap'
 import { wallGroupAt } from '../core/geometry/wallSegments'
+import type { PolygonWithHoles } from '../core/geometry/walls'
 import { closestOnSegment, dist, sub } from '../core/geometry/vec'
 import { FLOOR_COUNT, type Id, type Vec2 } from '../core/model'
 import { materialFits } from '../core/materials'
@@ -71,9 +72,10 @@ type Drag =
   | { kind: 'doorMove'; id: Id | null; width: number }
   | { kind: 'doorResize'; id: Id | null; end: -1 | 1 }
 
-/** что покрасит кисть под курсором; same — там уже этот материал */
+/** что покрасит кисть под курсором; same — там уже этот материал; joint — стык, он красится по соседям */
 export type BrushTarget =
-  | { kind: 'wall'; quads: Vec2[][]; same: boolean }
+  | { kind: 'wall'; polygons: PolygonWithHoles[]; same: boolean }
+  | { kind: 'joint'; polygons: PolygonWithHoles[]; same: true }
   | { kind: 'floor'; roomId: Id; same: boolean }
   | null
 
@@ -163,12 +165,13 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     const material = brushMaterial()
     if (brush === ERASER || materialFits(brush, 'wall')) {
       const group = wallGroupAt(doc(), editor.floor, p, brushTolerance())
+      if (group && !group.edges.length) return { kind: 'joint', polygons: group.polygons, same: true }
       if (group) {
         const same = group.edges.every((e) => {
           const room = findRoom(doc(), e.roomId)
           return !!room && (wallMaterialOf(room, e.v1, e.v2) ?? null) === material
         })
-        return { kind: 'wall', quads: group.segments.map((s) => s.quad), same }
+        return { kind: 'wall', polygons: group.polygons, same }
       }
     }
     if (brush === ERASER || materialFits(brush, 'floor')) {
@@ -189,6 +192,7 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
         wall && floor ? 'Кликните по стене или внутри помещения' : wall ? 'Кликните по стене' : 'Кликните внутри помещения',
       )
     }
+    if (target.kind === 'joint') return notify.info('Угол окрашивается по соседним стенам')
     if (target.same) return
     const material = brushMaterial()
     const floor = editor.floor

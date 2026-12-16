@@ -206,6 +206,7 @@ export function paintWall(
 ): void {
   if (material !== null && !materialFits(material, 'wall')) fail('Этот материал не для стен')
   const group = wallGroupAt(doc, floor, p, tolerance) ?? fail('Здесь нет стены')
+  if (!group.edges.length) fail('Угол окрашивается по соседним стенам')
   for (const e of group.edges) {
     const room = findRoom(doc, e.roomId)
     if (room) setWallMaterialKey(room, e.v1, e.v2, material)

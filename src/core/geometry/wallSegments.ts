@@ -1,9 +1,11 @@
+import polygonClipping, { type Polygon as ClipPolygon } from 'polygon-clipping'
 import type { EdgeRef, ProjectDoc, Vec2 } from '../model'
 import { findRoom, roomsOnFloor } from '../queries'
 import { edgeKey, wallMaterialOf } from '../roomMaterials'
 import { edgeRefAt, MAX_WALL_THICKNESS } from './doors'
-import { outwardNormal, pointInPolygon } from './polygon'
+import { area, outwardNormal, pointInPolygon } from './polygon'
 import { add, closestOnSegment, cross, dist, dot, lerp, mul, norm, sub } from './vec'
+import { wallMultiPolygon, type PolygonWithHoles } from './walls'
 
 /**
  * Участок стены: ребро помещения и ребро напротив него через толщину стены
@@ -84,53 +86,183 @@ export function wallSegments(doc: ProjectDoc, floor: number): WallSegment[] {
   return out
 }
 
-/** материал участка: с его стороны помещения, иначе с другой стороны */
-export function segmentMaterial(doc: ProjectDoc, seg: WallSegment): string | undefined {
-  const of = (e: EdgeRef) => {
-    const room = findRoom(doc, e.roomId)
-    return room ? wallMaterialOf(room, e.v1, e.v2) : undefined
-  }
-  return of(seg.a) ?? of(seg.b)
+const edgeMaterial = (doc: ProjectDoc, e: EdgeRef): string | undefined => {
+  const room = findRoom(doc, e.roomId)
+  return room ? wallMaterialOf(room, e.v1, e.v2) : undefined
 }
 
-export interface WallGroup {
-  /** рёбра по обе стороны стены */
+/** материал участка: с его стороны помещения, иначе с другой стороны */
+export const segmentMaterial = (doc: ProjectDoc, seg: WallSegment): string | undefined =>
+  edgeMaterial(doc, seg.a) ?? edgeMaterial(doc, seg.b)
+
+// ─── Массивы: всё, что в стенах осталось вне участков ─────────────────────
+
+/**
+ * Кусок стены вне участков: угол, Т-стык, толстый массив (дальше MAX_WALL_THICKNESS до ребра напротив).
+ * edges — рёбра помещений и холста, на которых лежит его граница, lengths — длина этой границы на каждом.
+ * У внутреннего стыка рёбер нет: он окрашивается по соседним стенам.
+ */
+export interface WallMass {
+  polygon: PolygonWithHoles
   edges: EdgeRef[]
-  segments: WallSegment[]
+  lengths: number[]
+}
+
+/** обрезки от неточной стыковки полос отбрасываем: меньше этой площади, м² … */
+const MASS_MIN_AREA = 1e-4
+/** … или тоньше этого (площадь / периметр), м */
+const MASS_MIN_THICKNESS = 0.005
+/** граница куска лежит на ребре: расстояние меньше этого, м */
+const ON_EDGE = 0.01
+
+const ringOf = (pts: Vec2[]): [number, number][] => pts.map((p) => [p.x, p.y])
+const fromRing = (ring: [number, number][]): Vec2[] => {
+  const pts = ring.map(([x, y]) => ({ x, y }))
+  const first = pts[0]
+  const last = pts[pts.length - 1]
+  if (pts.length > 1 && first.x === last.x && first.y === last.y) pts.pop()
+  return pts
+}
+
+const ringPerimeter = (pts: Vec2[]) => pts.reduce((s, p, i) => s + dist(p, pts[(i + 1) % pts.length]), 0)
+
+/** длина общего отрезка a–b с ребром e1–e2, если a–b лежит на нём; иначе 0 */
+function overlapOnEdge(a: Vec2, b: Vec2, e1: Vec2, e2: Vec2): number {
+  const le = dist(e1, e2)
+  if (le < 1e-9 || dist(a, b) < 1e-9) return 0
+  const along = norm(sub(e2, e1))
+  if (Math.abs(cross(along, norm(sub(b, a)))) > PARALLEL_SIN) return 0
+  const n = { x: -along.y, y: along.x }
+  if (Math.abs(dot(sub(a, e1), n)) > ON_EDGE || Math.abs(dot(sub(b, e1), n)) > ON_EDGE) return 0
+  const s1 = dot(sub(a, e1), along)
+  const s2 = dot(sub(b, e1), along)
+  return Math.max(0, Math.min(le, Math.max(s1, s2)) - Math.max(0, Math.min(s1, s2)))
+}
+
+/** куски стен вне участков; segments — уже посчитанные участки этого этажа */
+export function wallMasses(doc: ProjectDoc, floor: number, segments = wallSegments(doc, floor)): WallMass[] {
+  const walls = wallMultiPolygon(doc, floor)
+  if (!walls.length) return []
+  const quads: ClipPolygon[] = segments.map((s) => [ringOf(s.quad)])
+  const rest = quads.length ? polygonClipping.difference(walls, ...quads) : walls
+  const all = roomsOnFloor(doc, floor).filter((r) => r.vertices.length >= 3)
+  const out: WallMass[] = []
+  for (const poly of rest) {
+    const polygon = poly.map(fromRing)
+    const outer = polygon[0]
+    const a = area(outer) - polygon.slice(1).reduce((s, h) => s + area(h), 0)
+    if (a < MASS_MIN_AREA || a / ringPerimeter(outer) < MASS_MIN_THICKNESS) continue
+    const found = new Map<string, { ref: EdgeRef; length: number }>()
+    for (const ring of polygon) {
+      for (let k = 0; k < ring.length; k++) {
+        const p = ring[k]
+        const q = ring[(k + 1) % ring.length]
+        for (const room of all) {
+          const n = room.vertices.length
+          for (let i = 0; i < n; i++) {
+            const len = overlapOnEdge(p, q, room.vertices[i], room.vertices[(i + 1) % n])
+            if (len <= ON_EDGE) continue
+            const ref = edgeRefAt(room, i)
+            const key = refKey(ref)
+            const prev = found.get(key)
+            found.set(key, { ref, length: (prev?.length ?? 0) + len })
+          }
+        }
+      }
+    }
+    const edges = [...found.values()]
+    out.push({ polygon, edges: edges.map((e) => e.ref), lengths: edges.map((e) => e.length) })
+  }
+  return out
+}
+
+/** материал, занимающий большую часть длины; нет ни одного — undefined */
+function majority(entries: [string | undefined, number][]): string | undefined {
+  const sum = new Map<string, number>()
+  for (const [m, w] of entries) if (m) sum.set(m, (sum.get(m) ?? 0) + w)
+  let best: string | undefined
+  let bestW = 0
+  for (const [m, w] of sum) {
+    if (w > bestW) {
+      best = m
+      bestW = w
+    }
+  }
+  return best
+}
+
+function distToRings(p: Vec2, polygon: PolygonWithHoles): number {
+  if (insidePolygon(p, polygon)) return 0
+  let best = Infinity
+  for (const ring of polygon) {
+    for (let i = 0; i < ring.length; i++) best = Math.min(best, closestOnSegment(p, ring[i], ring[(i + 1) % ring.length]).dist)
+  }
+  return best
+}
+
+const insidePolygon = (p: Vec2, polygon: PolygonWithHoles): boolean =>
+  pointInPolygon(p, polygon[0]) && !polygon.slice(1).some((h) => pointInPolygon(p, h))
+
+/** куски касаются: какая-нибудь вершина одного ближе 1 мм к другому */
+function touches(quad: Vec2[], polygon: PolygonWithHoles): boolean {
+  const TOUCH = 0.001
+  return (
+    quad.some((p) => distToRings(p, polygon) < TOUCH) ||
+    polygon.some((ring) => ring.some((p) => distToRings(p, [quad]) < TOUCH))
+  )
+}
+
+/**
+ * Что рисовать на куске: материал его рёбер (по большинству длины), а если своих нет —
+ * материал примыкающих участков. Так угол фасада и Т-стык окрашиваются сами.
+ */
+export function massMaterial(doc: ProjectDoc, mass: WallMass, segments: WallSegment[]): string | undefined {
+  const own = majority(mass.edges.map((e, i) => [edgeMaterial(doc, e), mass.lengths[i]]))
+  if (own) return own
+  return majority(
+    segments.filter((s) => touches(s.quad, mass.polygon)).map((s) => [segmentMaterial(doc, s), s.length]),
+  )
+}
+
+// ─── Стена под курсором ───────────────────────────────────────────────────
+
+export interface WallGroup {
+  /** рёбра, которые получат материал; у внутреннего стыка — пусто (он красится по соседям) */
+  edges: EdgeRef[]
+  /** что подсветить под кистью */
+  polygons: PolygonWithHoles[]
 }
 
 const refKey = (e: EdgeRef) => `${e.roomId}|${edgeKey(e.v1, e.v2)}`
 
-function distToPolygon(p: Vec2, pts: Vec2[]): number {
-  if (pointInPolygon(p, pts)) return 0
-  let best = Infinity
-  for (let i = 0; i < pts.length; i++) best = Math.min(best, closestOnSegment(p, pts[i], pts[(i + 1) % pts.length]).dist)
-  return best
-}
-
 /**
- * Стена под точкой целиком: участок под курсором и всё, что связано с ним рёбрами —
- * прямая стена коридора или фасад красятся за один клик с обеих сторон.
- * tolerance — точка может быть чуть мимо полосы (угол стен, край проёма).
+ * Стена под точкой. Участок — вся стена, связанная с ним рёбрами: прямая стена коридора
+ * или фасад красятся за один клик с обеих сторон. Массив — его собственные грани.
+ * tolerance — точка может быть чуть мимо стены; попадание внутрь важнее близости.
  */
 export function wallGroupAt(doc: ProjectDoc, floor: number, p: Vec2, tolerance = 0): WallGroup | null {
   const segs = wallSegments(doc, floor)
-  let hit: WallSegment | null = null
+  const masses = wallMasses(doc, floor, segs)
+  let hit: { seg: WallSegment } | { mass: WallMass } | null = null
   let hitDist = tolerance
-  for (const s of segs) {
-    const d = distToPolygon(p, s.quad)
-    if (d <= hitDist) {
-      hit = s
+  const consider = (d: number, h: NonNullable<typeof hit>) => {
+    if (d <= hitDist && !(d === hitDist && hit && hitDist === 0)) {
+      hit = h
       hitDist = d
-      if (d === 0) break
     }
   }
-  if (!hit) return null
+  for (const seg of segs) consider(distToRings(p, [seg.quad]), { seg })
+  for (const mass of masses) consider(distToRings(p, mass.polygon), { mass })
+  const found = hit as { seg: WallSegment } | { mass: WallMass } | null
+  if (!found) return null
+  if ('mass' in found) return { edges: found.mass.edges, polygons: [found.mass.polygon] }
+
+  const start = found.seg
   const edges = new Map<string, EdgeRef>([
-    [refKey(hit.a), hit.a],
-    [refKey(hit.b), hit.b],
+    [refKey(start.a), start.a],
+    [refKey(start.b), start.b],
   ])
-  const group = new Set<WallSegment>([hit])
+  const group = new Set<WallSegment>([start])
   for (let grew = true; grew; ) {
     grew = false
     for (const s of segs) {
@@ -141,5 +273,18 @@ export function wallGroupAt(doc: ProjectDoc, floor: number, p: Vec2, tolerance =
       grew = true
     }
   }
-  return { edges: [...edges.values()], segments: [...group] }
+  return { edges: [...edges.values()], polygons: [...group].map((s) => [s.quad]) }
+}
+
+/** материал стены в точке (для граней 3D, которые не лежат на покрашенном ребре): участок, затем массив */
+export function wallMaterialAt(
+  doc: ProjectDoc,
+  p: Vec2,
+  segments: WallSegment[],
+  masses: WallMass[],
+  tolerance: number,
+): string | undefined {
+  for (const s of segments) if (distToRings(p, [s.quad]) <= tolerance) return segmentMaterial(doc, s)
+  for (const m of masses) if (distToRings(p, m.polygon) <= tolerance) return massMaterial(doc, m, segments)
+  return undefined
 }
