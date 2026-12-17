@@ -168,6 +168,7 @@ export class Scene3D {
     buildMs: 0,
     wallsMs: 0,
     wallRebuilds: 0,
+    shadowUpdates: 0,
   }
 
   /** onPick — клик по прибору (id) или мимо (null) */
@@ -178,6 +179,9 @@ export class Scene3D {
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
     this.renderer.setPixelRatio(window.devicePixelRatio)
     this.renderer.shadowMap.enabled = true
+    // свет и геометрия неподвижны: карта теней пересчитывается только при смене сцены (invalidateShadows).
+    // Иначе она рисуется на каждый renderer.render — а обводка выделения делает их три за кадр
+    this.renderer.shadowMap.autoUpdate = false
     // счётчики отрисовки — за весь кадр (тени, сцена, обводка), а не за последний проход composer
     this.renderer.info.autoReset = false
     host.appendChild(this.renderer.domElement)
@@ -244,6 +248,7 @@ export class Scene3D {
       }
       this.updateHover()
       this.pulsePipes(now)
+      if (this.renderer.shadowMap.needsUpdate) this.perf.shadowUpdates++
       this.composer.render()
       const p = this.perf
       const work = performance.now() - now
@@ -441,6 +446,7 @@ export class Scene3D {
 
     if (!this.framed) this.frame(doc, opts.floor)
     for (const w of this.floorWalls) this.buildWalls(doc, w)
+    this.invalidateShadows()
     this.perf.buildMs = performance.now() - t0
   }
 
@@ -523,6 +529,12 @@ export class Scene3D {
     for (const w of this.floorWalls) this.buildWalls(this.doc, w)
     this.perf.wallsMs = performance.now() - t0
     this.perf.wallRebuilds++
+    this.invalidateShadows()
+  }
+
+  /** сцена изменилась — карта теней пересчитается на ближайшем кадре (один раз, сколько бы ни звали) */
+  private invalidateShadows() {
+    this.renderer.shadowMap.needsUpdate = true
   }
 
   /** снимок для счётчика производительности; среднее и максимум кадра — с прошлого снимка */
@@ -554,6 +566,11 @@ export class Scene3D {
         label: 'Пересборка стен',
         value: p.wallRebuilds ? `${ms(p.wallsMs)} ×${p.wallRebuilds}` : '—',
         hint: 'Режим «Высота стен с обрезкой»: пересборка при повороте камеры, последняя и сколько всего',
+      },
+      {
+        label: 'Тени',
+        value: `пересчётов ${num(p.shadowUpdates)}`,
+        hint: 'Карта теней пересчитывается только при изменении сцены: сборка, пересборка стен, догрузка модели',
       },
       { label: 'Холст', value: `${canvas.width}×${canvas.height}, ×${window.devicePixelRatio}` },
     ]
@@ -666,6 +683,7 @@ export class Scene3D {
       holder.add(box)
     }
     group.add(holder)
+    this.invalidateShadows()
     this.itemHolders.set(item.id, holder)
     // модель догрузилась после выбора — обводка ставится сейчас
     if (this.selectedItem === item.id) this.applySelection()

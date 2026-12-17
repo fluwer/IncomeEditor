@@ -51,7 +51,7 @@ Editor settings shared by all projects (the room-name list the room panel picks 
 - Fixture models (`models.ts`) are fitted to the item's own width × depth × height on three axes and placed at its `elevation`.
 - Materials: `textures.ts` caches textures (`tileSize` = metres per image). Wall side faces get the material of the edge they lie on (`wallSkin` / `skinSides` in `scene.ts`); wall UVs are in metres with v = height above the floor, so masonry over openings lines up.
 - Wall outlines are not `EdgesGeometry` of the prisms (openings are cut full height and refilled with lintel/sill prisms, so prism edges show fake seams): `geometry/wallLines.ts` draws only real corners, the top/bottom contour and opening edges. The cutaway (`geometry/cutaway.ts`) works on wall pieces: exterior segments on far outline edges and masses lying mostly on far outline edges are tall, everything else is low.
-- Picking uses `userData.itemId` on item groups and pipe meshes; the outline is an `OutlinePass` in the composer.
+- Picking uses `userData.itemId` on item groups and pipe meshes; the outline is an `OutlinePass` in the composer. It calls `renderer.render` twice more per frame, so `shadowMap.autoUpdate` is off: call `invalidateShadows()` whenever scene geometry changes (build, wall rebuild, a model finishing loading).
 - Route editing exists only in 2D.
 
 ### Layout
