@@ -874,6 +874,22 @@ describe('материалы: углы, стыки и толстые масси�
     expect(massMaterial(doc, massAt(doc, { x: -0.05, y: 6.05 }), segs)).toBeUndefined()
   })
 
+  it('срез стен: толстый массив у дальней стены высокий целиком, у ближней — низкий', () => {
+    const { doc } = thickBlock()
+    const inside = (polys: Vec2[][][], p: Vec2) =>
+      polys.some((poly) => pointInPolygon(p, poly[0]) && !poly.slice(1).some((h) => pointInPolygon(p, h)))
+    // дальние — верхняя и правая стены: массив справа высокий и в глубине (раньше — только полоса 0.4 м)
+    const far = cutawayWalls(doc, 1, { x: 1, y: -1 })
+    expect(inside(far.full, { x: 9.5, y: 3 })).toBe(true)
+    expect(inside(far.full, { x: 8.85, y: 3 })).toBe(true)
+    // угол между дальней верхней и ближней левой стеной — высокий
+    expect(inside(far.full, { x: -0.05, y: -0.05 })).toBe(true)
+    // дальние — нижняя и левая: массив касается нижней стены, но в основном лежит на ближней правой
+    const near = cutawayWalls(doc, 1, { x: -1, y: 1 })
+    expect(inside(near.low, { x: 9.5, y: 3 })).toBe(true)
+    expect(inside(near.full, { x: 9.5, y: 3 })).toBe(false)
+  })
+
   it('стык без своих рёбер окрашивается по соседним стенам, кистью не берётся', () => {
     const doc = fourRooms()
     const center = massAt(doc, { x: 5, y: 5 })
