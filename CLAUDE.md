@@ -47,7 +47,7 @@ Editor settings shared by all projects (the room-name list the room panel picks 
 - Child SVG components don't get `PlanCanvas` scoped styles — give them their own.
 
 ### 3D (`src/viewer3d/`)
-- `Scene3D` (`scene.ts`) rebuilds from the document; `Viewer3D.vue` is the Vue wrapper (lazy-loaded chunk with three.js).
+- `Scene3D` (`scene.ts`) rebuilds from the document; `Viewer3D.vue` is the Vue wrapper (lazy-loaded chunk with three.js). It gets `toRaw(project.doc)`: wall geometry over Vue proxies is ~10× slower. Camera-independent work (wall pieces, materials, outline normals) is done once per build in `FloorWalls`; turning the camera in cutaway mode only re-cuts and re-extrudes.
 - Fixture models (`models.ts`) are fitted to the item's own width × depth × height on three axes and placed at its `elevation`.
 - Materials: `textures.ts` caches textures (`tileSize` = metres per image). Wall side faces get the material of the edge they lie on (`wallSkin` / `skinSides` in `scene.ts`); wall UVs are in metres with v = height above the floor, so masonry over openings lines up.
 - Wall outlines are not `EdgesGeometry` of the prisms (openings are cut full height and refilled with lintel/sill prisms, so prism edges show fake seams): `geometry/wallLines.ts` draws only real corners, the top/bottom contour and opening edges. The cutaway (`geometry/cutaway.ts`) works on wall pieces: exterior segments on far outline edges and masses lying mostly on far outline edges are tall, everything else is low.

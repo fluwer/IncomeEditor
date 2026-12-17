@@ -5,10 +5,10 @@ import polygonClipping, { type Polygon as ClipPolygon } from 'polygon-clipping'
 import type { EdgeRef, ProjectDoc, Vec2 } from '../model'
 import { outlineOf } from '../queries'
 import { edgeIndex } from './doors'
-import { outwardNormal } from './polygon'
+import { outwardNormals } from './polygon'
 import { dot, norm } from './vec'
 import { fromMulti, toRing, wallMultiPolygon, type PolygonWithHoles } from './walls'
-import { wallMasses, wallSegments } from './wallSegments'
+import { wallMasses, wallSegments, type WallMass, type WallSegment } from './wallSegments'
 
 /** ребро холста «дальнее», если его внешняя нормаль смотрит от камеры сильнее этого порога */
 export const CUTAWAY_FAR_DOT = 0.15
@@ -25,13 +25,23 @@ export interface Cutaway {
 /** индексы рёбер холста, которые смотрят от камеры (горизонтальное направление взгляда в плане) */
 export function farOutlineEdges(doc: ProjectDoc, floor: number, viewDir: Vec2): Set<number> {
   const outline = outlineOf(doc, floor)
-  const far = new Set<number>()
-  if (!outline) return far
+  return outline ? farEdgesOf(outwardNormals(outline.vertices), viewDir) : new Set()
+}
+
+/** то же по заранее посчитанным нормалям холста — для проверки на каждом кадре */
+export function farEdgesOf(normals: Vec2[], viewDir: Vec2): Set<number> {
   const dir = norm(viewDir)
-  for (let i = 0; i < outline.vertices.length; i++) {
-    if (dot(outwardNormal(outline.vertices, i), dir) > CUTAWAY_FAR_DOT) far.add(i)
-  }
+  const far = new Set<number>()
+  normals.forEach((n, i) => {
+    if (dot(n, dir) > CUTAWAY_FAR_DOT) far.add(i)
+  })
   return far
+}
+
+/** участки и массивы этажа, если они уже посчитаны (в 3D — один раз на сборку сцены) */
+export interface WallPiecesCache {
+  segments: WallSegment[]
+  masses: WallMass[]
 }
 
 /**
@@ -39,7 +49,7 @@ export function farOutlineEdges(doc: ProjectDoc, floor: number, viewDir: Vec2): 
  * высокие — наружные участки у дальних рёбер холста и куски вне участков (углы, стыки, толстые массивы),
  * которые лежат на дальних рёбрах холста не меньше, чем на ближних. Остальное — низкое.
  */
-export function cutawayWalls(doc: ProjectDoc, floor: number, viewDir: Vec2): Cutaway {
+export function cutawayWalls(doc: ProjectDoc, floor: number, viewDir: Vec2, cache?: WallPiecesCache): Cutaway {
   const walls = wallMultiPolygon(doc, floor)
   const outline = outlineOf(doc, floor)
   const farEdges = farOutlineEdges(doc, floor, viewDir)
@@ -52,9 +62,10 @@ export function cutawayWalls(doc: ProjectDoc, floor: number, viewDir: Vec2): Cut
     return farEdges.has(i >= 0 ? i : edgeIndex(outline, e.v2, e.v1)) ? 'far' : 'near'
   }
 
-  const segments = wallSegments(doc, floor)
+  const segments = cache?.segments ?? wallSegments(doc, floor)
+  const masses = cache?.masses ?? wallMasses(doc, floor, segments)
   const tall: ClipPolygon[] = segments.filter((s) => s.exterior && side(s.b) === 'far').map((s) => [toRing(s.quad)])
-  for (const mass of wallMasses(doc, floor, segments)) {
+  for (const mass of masses) {
     let far = 0
     let near = 0
     mass.edges.forEach((e, i) => {

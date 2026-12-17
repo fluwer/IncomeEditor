@@ -3,7 +3,7 @@ import type { EdgeRef, ProjectDoc, Vec2 } from '../model'
 import { findRoom, roomsOnFloor } from '../queries'
 import { edgeKey, wallMaterialOf } from '../roomMaterials'
 import { edgeRefAt, MAX_WALL_THICKNESS } from './doors'
-import { area, outwardNormal, pointInPolygon } from './polygon'
+import { area, bbox, outwardNormal, pointInPolygon } from './polygon'
 import { add, closestOnSegment, cross, dist, dot, lerp, mul, norm, sub } from './vec'
 import { wallMultiPolygon, type PolygonWithHoles } from './walls'
 
@@ -276,15 +276,30 @@ export function wallGroupAt(doc: ProjectDoc, floor: number, p: Vec2, tolerance =
   return { edges: [...edges.values()], polygons: [...group].map((s) => [s.quad]) }
 }
 
-/** материал стены в точке (для граней 3D, которые не лежат на покрашенном ребре): участок, затем массив */
-export function wallMaterialAt(
-  doc: ProjectDoc,
-  p: Vec2,
-  segments: WallSegment[],
-  masses: WallMass[],
-  tolerance: number,
-): string | undefined {
-  for (const s of segments) if (distToRings(p, [s.quad]) <= tolerance) return segmentMaterial(doc, s)
-  for (const m of masses) if (distToRings(p, m.polygon) <= tolerance) return massMaterial(doc, m, segments)
+// ─── Материал в точке (3D) ────────────────────────────────────────────────
+
+/** кусок стены с уже посчитанным материалом и рамкой — для частых запросов «какой материал здесь» */
+export interface WallPiece {
+  polygon: PolygonWithHoles
+  box: { minX: number; minY: number; maxX: number; maxY: number }
+  material: string | undefined
+}
+
+/** участки, затем массивы; материал каждого считается один раз */
+export function wallPieces(doc: ProjectDoc, segments: WallSegment[], masses: WallMass[]): WallPiece[] {
+  return [
+    ...segments.map((s) => ({ polygon: [s.quad], box: bbox(s.quad), material: segmentMaterial(doc, s) })),
+    ...masses.map((m) => ({ polygon: m.polygon, box: bbox(m.polygon[0]), material: massMaterial(doc, m, segments) })),
+  ]
+}
+
+/** материал стены в точке (для граней 3D, которые не лежат на покрашенном ребре): первый кусок, в котором точка */
+export function pieceMaterialAt(pieces: WallPiece[], p: Vec2, tolerance: number): string | undefined {
+  for (const piece of pieces) {
+    const b = piece.box
+    if (p.x < b.minX - tolerance || p.x > b.maxX + tolerance || p.y < b.minY - tolerance || p.y > b.maxY + tolerance)
+      continue
+    if (distToRings(p, piece.polygon) <= tolerance) return piece.material
+  }
   return undefined
 }

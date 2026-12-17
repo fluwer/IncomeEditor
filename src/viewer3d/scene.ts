@@ -8,15 +8,22 @@ import { OutlinePass } from 'three/examples/jsm/postprocessing/OutlinePass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { catalogEntry, MODEL_ROTATION, WATER_KIND_COLOR } from '../core/catalog'
-import { bbox } from '../core/geometry/polygon'
+import { bbox, outwardNormals } from '../core/geometry/polygon'
 import { doorGeometry, edgeIndex } from '../core/geometry/doors'
 import { openingBands } from '../core/geometry/openings'
 import { offsetPolyline } from '../core/geometry/polyline'
 import { add, closestOnSegment, cross, dist, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
-import { cutawayWalls, farOutlineEdges } from '../core/geometry/cutaway'
+import { cutawayWalls, farEdgesOf } from '../core/geometry/cutaway'
 import { wallLines, type WallLine, type WallOpening } from '../core/geometry/wallLines'
 import { wallPolygons, type PolygonWithHoles } from '../core/geometry/walls'
-import { wallMasses, wallMaterialAt, wallSegments } from '../core/geometry/wallSegments'
+import {
+  pieceMaterialAt,
+  wallMasses,
+  wallPieces,
+  wallSegments,
+  type WallMass,
+  type WallSegment,
+} from '../core/geometry/wallSegments'
 import { findMaterial } from '../core/materials'
 import type { Door, Item, Pipe, ProjectDoc, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor } from '../core/pipes/routing'
@@ -94,11 +101,24 @@ function isTyping(e: KeyboardEvent): boolean {
 /** высота обрезанных стен в режиме «Высота стен с обрезкой», м */
 const CUTAWAY_HEIGHT = 0.3
 
-/** стены этажа — своя группа, чтобы при повороте камеры пересобирать только их */
+/** курсор над сценой проверяется лучом не чаще, мс */
+const HOVER_MS = 50
+
+/**
+ * Стены этажа — своя группа, чтобы при повороте камеры пересобирать только их.
+ * Всё, что не зависит от камеры (куски стен, материалы, нормали холста), считается один раз на сборку.
+ */
 interface FloorWalls {
   floor: number
   height: number
   group: THREE.Group
+  segments: WallSegment[]
+  masses: WallMass[]
+  /** внешние нормали рёбер холста — по ним на каждом кадре проверяется набор дальних стен */
+  normals: Vec2[]
+  skin: WallSkin | null
+  wallMat: THREE.Material
+  edgeMat: THREE.LineBasicMaterial
 }
 
 export class Scene3D {
@@ -115,6 +135,9 @@ export class Scene3D {
   private cutaway = false
   private textures = true
   private floorWalls: FloorWalls[] = []
+  /** материалы, общие для пересборок стен: освобождаются при следующей сборке сцены */
+  private kept: THREE.Material[] = []
+  private lastHover = 0
   /** набор дальних рёбер, по которому построены стены; меняется — стены пересобираются */
   private cutawaySig = ''
   private viewChanged = false
@@ -283,6 +306,9 @@ export class Scene3D {
   private updateHover() {
     const h = this.hoverAt
     if (!h || this.downAt) return
+    const now = performance.now()
+    if (now - this.lastHover < HOVER_MS) return
+    this.lastHover = now
     this.hoverAt = null
     this.renderer.domElement.style.cursor = this.pickAt(h.x, h.y) ? 'pointer' : ''
   }
@@ -364,6 +390,7 @@ export class Scene3D {
     const token = ++this.buildToken
     disposeTree(this.content)
     this.content.clear()
+    this.releaseKept()
     this.doc = doc
     this.cutaway = opts.cutaway
     this.textures = opts.textures
@@ -418,7 +445,35 @@ export class Scene3D {
     if (!rooms.some((r) => r.kind === 'room')) return
     const walls = new THREE.Group()
     group.add(walls)
-    this.floorWalls.push({ floor, height, group: walls })
+    // куски стен нужны срезу и запасному правилу материалов
+    const segments = this.cutaway || this.textures ? wallSegments(doc, floor) : []
+    const masses = segments.length ? wallMasses(doc, floor, segments) : []
+    const skin = this.textures ? wallSkin(doc, floor, segments, masses) : null
+    skin?.materials.forEach((m) => this.keep(m))
+    const outline = rooms.find((r) => r.kind === 'outline')
+    this.floorWalls.push({
+      floor,
+      height,
+      group: walls,
+      segments,
+      masses,
+      normals: outline ? outwardNormals(outline.vertices) : [],
+      skin: skin?.skin ?? null,
+      wallMat: this.keep(new THREE.MeshStandardMaterial({ color: tokenColor('--scene-wall'), roughness: 0.85 })),
+      edgeMat: this.keep(new THREE.LineBasicMaterial({ color: tokenColor('--scene-edge') })),
+    })
+  }
+
+  /** материал переживает пересборку стен при повороте камеры */
+  private keep<T extends THREE.Material>(m: T): T {
+    m.userData.keep = true
+    this.kept.push(m)
+    return m
+  }
+
+  private releaseKept() {
+    for (const m of this.kept) m.dispose()
+    this.kept = []
   }
 
   /** горизонтальное направление взгляда камеры в координатах плана */
@@ -428,9 +483,8 @@ export class Scene3D {
   }
 
   private farSignature(): string {
-    if (!this.doc) return ''
     const dir = this.viewDir()
-    return this.floorWalls.map((w) => [...farOutlineEdges(this.doc!, w.floor, dir)].join(',')).join('|')
+    return this.floorWalls.map((w) => [...farEdgesOf(w.normals, dir)].join(',')).join('|')
   }
 
   /** камера повернулась: стены пересобираются, только если сменился набор дальних стен */
@@ -443,12 +497,9 @@ export class Scene3D {
   }
 
   /** стены: холст минус комнаты и проёмы, выдавленные на высоту этажа (или срезанные) */
-  private buildWalls(doc: ProjectDoc, { floor, height, group }: FloorWalls) {
+  private buildWalls(doc: ProjectDoc, { floor, height, group, segments, masses, skin, wallMat, edgeMat }: FloorWalls) {
     disposeTree(group)
     group.clear()
-    const wallMat = new THREE.MeshStandardMaterial({ color: tokenColor('--scene-wall'), roughness: 0.85 })
-    const edgeMat = new THREE.LineBasicMaterial({ color: tokenColor('--scene-edge') })
-    const skin = this.textures ? wallSkin(doc, floor) : null
     const extrude = (polys: PolygonWithHoles[], to: number) => {
       for (const poly of polys) {
         const s = shape(poly[0])
@@ -461,7 +512,7 @@ export class Scene3D {
     let lowPolys: PolygonWithHoles[] = []
     let farEdges: Set<number> | null = null
     if (this.cutaway) {
-      const cut = cutawayWalls(doc, floor, this.viewDir())
+      const cut = cutawayWalls(doc, floor, this.viewDir(), { segments, masses })
       fullPolys = cut.full
       lowPolys = cut.low
       farEdges = cut.farEdges
@@ -623,6 +674,7 @@ export class Scene3D {
     this.ro.disconnect()
     this.controls.dispose()
     disposeTree(this.scene)
+    this.releaseKept()
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }
@@ -641,7 +693,12 @@ const ON_EDGE = 0.01
  * Материалы стен этажа. Грань стены берёт материал ребра помещения или холста, на котором лежит;
  * остальные грани (откосы проёмов, грани массивов и стыков) — материал куска стены, в котором лежат.
  */
-function wallSkin(doc: ProjectDoc, floor: number): WallSkin | null {
+function wallSkin(
+  doc: ProjectDoc,
+  floor: number,
+  segments: WallSegment[],
+  masses: WallMass[],
+): { skin: WallSkin; materials: THREE.Material[] } | null {
   const mats = new Map<string, THREE.Material>()
   const materialOf = (key: string | undefined): THREE.Material | null => {
     const m = findMaterial(key)
@@ -661,11 +718,14 @@ function wallSkin(doc: ProjectDoc, floor: number): WallSkin | null {
     }
   }
   if (!painted.length) return null
-  const segments = wallSegments(doc, floor)
-  const masses = wallMasses(doc, floor, segments)
-  return (c, dir) =>
+  // материал каждого куска считается один раз, а не на каждый треугольник
+  const pieces = wallPieces(doc, segments, masses)
+  const skin: WallSkin = (c, dir) =>
     painted.find((e) => Math.abs(cross(dir, e.dir)) < 0.05 && closestOnSegment(c, e.a, e.b).dist < ON_EDGE)?.mat ??
-    materialOf(wallMaterialAt(doc, c, segments, masses, ON_EDGE))
+    materialOf(pieceMaterialAt(pieces, c, ON_EDGE))
+  // материалы всех кусков создаются сразу: кэш не пополняется при пересборках
+  for (const piece of pieces) materialOf(piece.material)
+  return { skin, materials: [...mats.values()] }
 }
 
 /**
@@ -768,13 +828,17 @@ function lineSegments(lines: WallLine[], material: THREE.LineBasicMaterial): THR
 const toShapePoint = (p: Vec2) => new THREE.Vector2(p.x, -p.y)
 const shape = (pts: Vec2[]) => new THREE.Shape(pts.map(toShapePoint))
 
+/** геометрия и материалы поддерева; общие материалы (userData.keep) освобождает releaseKept */
 function disposeTree(root: THREE.Object3D) {
+  const free = (m: THREE.Material) => {
+    if (!m.userData.keep) m.dispose()
+  }
   root.traverse((o) => {
     if ((o instanceof THREE.Mesh || o instanceof THREE.LineSegments) && !o.userData.shared) {
       o.geometry.dispose()
       const m = o.material
-      if (Array.isArray(m)) m.forEach((x) => x.dispose())
-      else m.dispose()
+      if (Array.isArray(m)) m.forEach(free)
+      else free(m)
     }
   })
 }

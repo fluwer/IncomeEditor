@@ -17,7 +17,14 @@ import { closestOnSegment, cross, dot, sub } from './geometry/vec'
 import { cutawayWalls } from './geometry/cutaway'
 import { wallLines, type WallLine } from './geometry/wallLines'
 import { wallPolygons } from './geometry/walls'
-import { massMaterial, wallGroupAt, wallMasses, wallSegments } from './geometry/wallSegments'
+import {
+  massMaterial,
+  pieceMaterialAt,
+  wallGroupAt,
+  wallMasses,
+  wallPieces,
+  wallSegments,
+} from './geometry/wallSegments'
 import { edgeKey, wallMaterialOf } from './roomMaterials'
 import { createEmptyProject, type EdgeRef, type Room, type Vec2 } from './model'
 import { autoRoute, pipeLength } from './pipes/routing'
@@ -888,6 +895,31 @@ describe('материалы: углы, стыки и толстые масси�
     const near = cutawayWalls(doc, 1, { x: -1, y: 1 })
     expect(inside(near.low, { x: 9.5, y: 3 })).toBe(true)
     expect(inside(near.full, { x: 9.5, y: 3 })).toBe(false)
+  })
+
+  it('срез стен с готовыми кусками совпадает со срезом без них', () => {
+    const { doc } = thickBlock()
+    const segments = wallSegments(doc, 1)
+    const masses = wallMasses(doc, 1, segments)
+    for (const dir of [
+      { x: 1, y: -1 },
+      { x: -1, y: 1 },
+    ]) {
+      expect(cutawayWalls(doc, 1, dir, { segments, masses })).toEqual(cutawayWalls(doc, 1, dir))
+    }
+  })
+
+  it('материал в точке по кускам: участок, массив, угол фасада', () => {
+    const { doc } = thickBlock()
+    cmd.paintWall(doc, 1, { x: 9.5, y: 3 }, 'brick')
+    cmd.paintWall(doc, 1, { x: 2, y: -0.05 }, 'aerated')
+    const segments = wallSegments(doc, 1)
+    const pieces = wallPieces(doc, segments, wallMasses(doc, 1, segments))
+    expect(pieceMaterialAt(pieces, { x: 9.5, y: 3 }, 0.01)).toBe('brick')
+    expect(pieceMaterialAt(pieces, { x: 2, y: -0.05 }, 0.01)).toBe('aerated')
+    // угол верхнего (газобетон) и левого (без материала) фасадов
+    expect(pieceMaterialAt(pieces, { x: -0.05, y: -0.05 }, 0.01)).toBe('aerated')
+    expect(pieceMaterialAt(pieces, { x: -0.05, y: 3 }, 0.01)).toBeUndefined()
   })
 
   it('стык без своих рёбер окрашивается по соседним стенам, кистью не берётся', () => {

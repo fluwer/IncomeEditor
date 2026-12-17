@@ -61,6 +61,12 @@ export function outwardNormal(pts: Vec2[], i: number): Vec2 {
   return isClockwise(pts) ? mul(n, -1) : n
 }
 
+/** внешние нормали всех рёбер сразу: обход проверяется один раз, а не на каждое ребро */
+export function outwardNormals(pts: Vec2[]): Vec2[] {
+  const k = isClockwise(pts) ? -1 : 1
+  return pts.map((a, i) => mul(norm(perp(sub(pts[(i + 1) % pts.length], a))), k))
+}
+
 export interface EdgeHit {
   index: number
   point: Vec2

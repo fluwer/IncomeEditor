@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { Scene3D } from './scene'
@@ -13,7 +13,8 @@ let pending = 0
 function rebuild() {
   cancelAnimationFrame(pending)
   pending = requestAnimationFrame(() =>
-    scene?.build(project.doc, {
+    // сцене нужен сырой документ: обход прокси Vue в геометрии стен в разы медленнее
+    scene?.build(toRaw(project.doc), {
       floor: editor.floor,
       onlyCurrentFloor: editor.seeOnlyCurrentFloor,
       cutaway: editor.wallCutaway,
@@ -51,7 +52,7 @@ watch(
 watch(() => [editor.floor, editor.seeOnlyCurrentFloor, editor.wallCutaway, editor.layers.textures], rebuild)
 watch(
   () => editor.floor,
-  (f) => scene?.frame(project.doc, f),
+  (f) => scene?.frame(toRaw(project.doc), f),
 )
 </script>
 
