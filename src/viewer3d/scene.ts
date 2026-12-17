@@ -29,6 +29,7 @@ import type { Door, Item, Pipe, ProjectDoc, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor } from '../core/pipes/routing'
 import { findItem, floorElevation, outlineOf, roomsOnFloor } from '../core/queries'
 import { wallMaterialOf } from '../core/roomMaterials'
+import type { PerfLine } from '../ui/perf'
 import { readToken } from '../ui/tokens'
 import { fitScale, loadModel } from './models'
 import { surfaceMaterial } from './textures'
@@ -156,6 +157,18 @@ export class Scene3D {
   private downAt: { x: number; y: number } | null = null
   /** последнее положение указателя над сценой — луч для курсора считается раз в кадр */
   private hoverAt: { x: number; y: number } | null = null
+  /** замеры для счётчика производительности: копятся между снимками perfInfo() */
+  private perf = {
+    frames: 0,
+    workSum: 0,
+    workMax: 0,
+    calls: 0,
+    triangles: 0,
+    lines: 0,
+    buildMs: 0,
+    wallsMs: 0,
+    wallRebuilds: 0,
+  }
 
   /** onPick — клик по прибору (id) или мимо (null) */
   constructor(
@@ -165,6 +178,8 @@ export class Scene3D {
     this.renderer = new THREE.WebGLRenderer({ antialias: true })
     this.renderer.setPixelRatio(window.devicePixelRatio)
     this.renderer.shadowMap.enabled = true
+    // счётчики отрисовки — за весь кадр (тени, сцена, обводка), а не за последний проход composer
+    this.renderer.info.autoReset = false
     host.appendChild(this.renderer.domElement)
 
     this.scene.background = tokenColor('--scene-bg')
@@ -219,6 +234,7 @@ export class Scene3D {
     window.addEventListener('blur', this.onBlur)
     const loop = () => {
       const now = performance.now()
+      this.renderer.info.reset()
       this.move(Math.min(0.1, (now - this.lastFrame) / 1000))
       this.lastFrame = now
       this.controls.update()
@@ -229,6 +245,14 @@ export class Scene3D {
       this.updateHover()
       this.pulsePipes(now)
       this.composer.render()
+      const p = this.perf
+      const work = performance.now() - now
+      p.frames++
+      p.workSum += work
+      p.workMax = Math.max(p.workMax, work)
+      p.calls = this.renderer.info.render.calls
+      p.triangles = this.renderer.info.render.triangles
+      p.lines = this.renderer.info.render.lines
       this.raf = requestAnimationFrame(loop)
     }
     loop()
@@ -387,6 +411,7 @@ export class Scene3D {
   }
 
   build(doc: ProjectDoc, opts: BuildOptions) {
+    const t0 = performance.now()
     const token = ++this.buildToken
     disposeTree(this.content)
     this.content.clear()
@@ -416,6 +441,7 @@ export class Scene3D {
 
     if (!this.framed) this.frame(doc, opts.floor)
     for (const w of this.floorWalls) this.buildWalls(doc, w)
+    this.perf.buildMs = performance.now() - t0
   }
 
   private buildFloor(doc: ProjectDoc, floor: number, height: number, group: THREE.Group) {
@@ -493,7 +519,48 @@ export class Scene3D {
     const sig = this.farSignature()
     if (sig === this.cutawaySig) return
     this.cutawaySig = sig
+    const t0 = performance.now()
     for (const w of this.floorWalls) this.buildWalls(this.doc, w)
+    this.perf.wallsMs = performance.now() - t0
+    this.perf.wallRebuilds++
+  }
+
+  /** снимок для счётчика производительности; среднее и максимум кадра — с прошлого снимка */
+  perfInfo(): PerfLine[] {
+    const p = this.perf
+    const info = this.renderer.info
+    const canvas = this.renderer.domElement
+    const ms = (v: number) => `${v.toFixed(1)} мс`
+    const num = (v: number) => v.toLocaleString('ru-RU')
+    const avg = p.frames ? p.workSum / p.frames : 0
+    const lines: PerfLine[] = [
+      {
+        label: 'Кадр (JS)',
+        value: `${ms(avg)}, макс ${ms(p.workMax)}`,
+        hint: 'Время цикла сцены на процессоре: камера, срез стен, курсор, отправка кадра. Работа видеокарты сюда не входит',
+      },
+      {
+        label: 'Отрисовка',
+        value: `${num(p.calls)} вызовов`,
+        hint: 'Вызовы отрисовки за кадр по всем проходам: тени, сцена, обводка',
+      },
+      { label: 'Треугольники', value: `${num(p.triangles)}, линий ${num(p.lines)}` },
+      {
+        label: 'В памяти',
+        value: `геом. ${info.memory.geometries}, текст. ${info.memory.textures}, шейд. ${info.programs?.length ?? 0}`,
+      },
+      { label: 'Сборка сцены', value: ms(p.buildMs), hint: 'Последняя полная сборка из документа (без загрузки моделей)' },
+      {
+        label: 'Пересборка стен',
+        value: p.wallRebuilds ? `${ms(p.wallsMs)} ×${p.wallRebuilds}` : '—',
+        hint: 'Режим «Высота стен с обрезкой»: пересборка при повороте камеры, последняя и сколько всего',
+      },
+      { label: 'Холст', value: `${canvas.width}×${canvas.height}, ×${window.devicePixelRatio}` },
+    ]
+    p.frames = 0
+    p.workSum = 0
+    p.workMax = 0
+    return lines
   }
 
   /** стены: холст минус комнаты и проёмы, выдавленные на высоту этажа (или срезанные) */

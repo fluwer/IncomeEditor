@@ -9,6 +9,7 @@ import { createEmptyProject } from './core/model'
 import type { ProjectFile } from './core/schema'
 import PlanCanvas from './editor2d/PlanCanvas.vue'
 import { useEditorStore } from './stores/editor'
+import { useSettingsStore } from './stores/settings'
 import { useProjectStore } from './stores/project'
 import AppConfirmDialog from './ui/AppConfirmDialog.vue'
 import FloorPanel from './ui/FloorPanel.vue'
@@ -20,6 +21,7 @@ import SectionRail from './ui/SectionRail.vue'
 import SelectionPanel from './ui/SelectionPanel.vue'
 import SettingsDialog from './ui/SettingsDialog.vue'
 import StartScreen from './ui/StartScreen.vue'
+import PerfHud from './ui/PerfHud.vue'
 import StatusBar from './ui/StatusBar.vue'
 import TopBar from './ui/TopBar.vue'
 
@@ -28,6 +30,7 @@ const Viewer3D = defineAsyncComponent(() => import('./viewer3d/Viewer3D.vue'))
 
 const project = useProjectStore()
 const editor = useEditorStore()
+const settings = useSettingsStore()
 const opened = ref(false)
 const canvas = ref<InstanceType<typeof PlanCanvas> | null>(null)
 
@@ -182,6 +185,7 @@ onMounted(() => {
         </template>
         <div ref="free" class="stage-free">
           <StatusBar @fit="canvas?.fitFloor()" />
+          <PerfHud v-if="settings.showPerf" />
         </div>
         <aside class="props">
           <FloorPanel />

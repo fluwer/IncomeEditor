@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue'
 import { useEditorStore } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
+import { clearPerfSource, setPerfSource, type PerfSource } from '../ui/perf'
 import { Scene3D } from './scene'
 
 const editor = useEditorStore()
@@ -9,6 +10,7 @@ const project = useProjectStore()
 const host = ref<HTMLDivElement | null>(null)
 let scene: Scene3D | null = null
 let pending = 0
+const perfSource: PerfSource = () => scene?.perfInfo() ?? []
 
 function rebuild() {
   cancelAnimationFrame(pending)
@@ -28,6 +30,7 @@ const selectedItem = () => (editor.selection?.kind === 'item' ? editor.selection
 
 onMounted(() => {
   scene = new Scene3D(host.value!, (id) => editor.select(id ? { kind: 'item', id } : null))
+  setPerfSource(perfSource)
   scene.setSelection(selectedItem())
   scene.setInsets(editor.stageInsets.left, editor.stageInsets.right)
   // вернулись из 2D к тому же проекту и этажу — камера там, где её оставили
@@ -37,6 +40,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   cancelAnimationFrame(pending)
+  clearPerfSource(perfSource)
   if (scene) editor.camera3d = { ...scene.getView(), projectId: project.doc.id, floor: editor.floor }
   scene?.dispose()
   scene = null

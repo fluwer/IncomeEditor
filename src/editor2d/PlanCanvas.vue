@@ -20,6 +20,7 @@ import { applyDoorDraft, cancelDoorDraft } from './doorDraft'
 import { drawnPipePath } from './pipeOffset'
 import { itemIconUrl, publicUrl } from '../ui/itemIcons'
 import KeyButton from '../ui/KeyButton.vue'
+import { clearPerfSource, setPerfSource, type PerfSource } from '../ui/perf'
 import { tokenVar } from '../ui/tokens'
 
 const editor = useEditorStore()
@@ -30,14 +31,28 @@ const size = ref({ w: 800, h: 600 })
 const ctl = useCanvasController(svg)
 const overlay = ctl.overlay
 
+/** счётчик производительности: на плане главная нагрузка — число элементов SVG */
+const perfSource: PerfSource = () => [
+  {
+    label: 'Элементов SVG',
+    value: (svg.value?.querySelectorAll('*').length ?? 0).toLocaleString('ru-RU'),
+    hint: 'Сколько элементов сейчас нарисовано на плане',
+  },
+  { label: 'Масштаб', value: `${Math.round(editor.camera.zoom)} px/м` },
+]
+
 let ro: ResizeObserver | null = null
 onMounted(() => {
+  setPerfSource(perfSource)
   ro = new ResizeObserver(([entry]) => {
     size.value = { w: entry.contentRect.width, h: entry.contentRect.height }
   })
   ro.observe(host.value!)
 })
-onBeforeUnmount(() => ro?.disconnect())
+onBeforeUnmount(() => {
+  ro?.disconnect()
+  clearPerfSource(perfSource)
+})
 
 defineExpose({ fitFloor: ctl.fitFloor })
 

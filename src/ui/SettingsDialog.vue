@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import Button from 'primevue/button'
+import Checkbox from 'primevue/checkbox'
 import Dialog from 'primevue/dialog'
 import InputText from 'primevue/inputtext'
 import { askConfirm } from '../composables/useAsk'
@@ -22,6 +23,8 @@ interface Row {
 let seq = 0
 const rows = ref<Row[]>([])
 const newName = ref('')
+/** черновик флажка «Счётчик FPS» — применяется вместе со списком */
+const showPerf = ref(false)
 
 const toRows = (names: readonly string[]): Row[] => names.map((name) => ({ key: ++seq, name }))
 
@@ -31,6 +34,7 @@ watch(
     if (!open) return
     rows.value = toRows(settings.roomNames)
     newName.value = ''
+    showPerf.value = settings.showPerf
   },
 )
 
@@ -68,6 +72,7 @@ async function resetDefaults() {
 function save() {
   if (!cleaned.value.length) return
   settings.roomNames = cleaned.value
+  settings.showPerf = showPerf.value
   settings.open = false
 }
 </script>
@@ -122,6 +127,14 @@ function save() {
         <Button label="Добавить" icon="pi pi-plus" severity="secondary" size="small" :disabled="!newName.trim()" @click="add" />
       </div>
     </section>
+    <section class="settings-section">
+      <div class="settings-title">Отладка</div>
+      <label class="check">
+        <Checkbox v-model="showPerf" binary input-id="show-perf" />
+        Счётчик FPS и нагрузки
+      </label>
+      <span class="hint-text">В углу сцены: частота кадров, рывки и что сейчас нагружает план или 3D.</span>
+    </section>
     <template #footer>
       <Button label="Вернуть стандартный" icon="pi pi-replay" severity="secondary" text @click="resetDefaults" />
       <span class="footer-gap" />
@@ -136,6 +149,9 @@ function save() {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.settings-section + .settings-section {
+  margin-top: 16px;
 }
 .settings-title {
   font-weight: 600;
