@@ -17,7 +17,9 @@ import { cutawayWalls, farEdgesOf } from '../core/geometry/cutaway'
 import { wallLines, type WallLine, type WallOpening } from '../core/geometry/wallLines'
 import { densifyRings, wallPolygons, type PolygonWithHoles } from '../core/geometry/walls'
 import {
+  edgeMaterials,
   pieceMaterialAt,
+  wallEdgeKey,
   wallMasses,
   wallPieces,
   wallSegments,
@@ -28,7 +30,6 @@ import { findMaterial } from '../core/materials'
 import type { Door, Item, Pipe, ProjectDoc, Vec2 } from '../core/model'
 import { pipeEnds, pipePath, pipeRunFloor } from '../core/pipes/routing'
 import { findItem, floorElevation, outlineOf, roomsOnFloor } from '../core/queries'
-import { wallMaterialOf } from '../core/roomMaterials'
 import type { PerfLine } from '../ui/perf'
 import { readToken } from '../ui/tokens'
 import { fitScale, loadModel } from './models'
@@ -795,7 +796,8 @@ function wallSkin(
     return mat
   }
   // все рёбра помещений: грань на ребре берёт материал этой стороны стены (или никакого),
-  // а не соседней — у перегородки стороны красятся раздельно
+  // а не соседней — у перегородки стороны красятся раздельно; торцы уступов — по соседним рёбрам комнаты
+  const own = edgeMaterials(doc, floor, segments, masses)
   const edges: { a: Vec2; b: Vec2; dir: Vec2; mat: THREE.Material | null }[] = []
   for (const room of roomsOnFloor(doc, floor)) {
     if (room.kind !== 'room') continue
@@ -803,7 +805,8 @@ function wallSkin(
     for (let i = 0; i < n; i++) {
       const a = room.vertices[i]
       const b = room.vertices[(i + 1) % n]
-      edges.push({ a, b, dir: norm(sub(b, a)), mat: materialOf(wallMaterialOf(room, a.id, b.id)) })
+      const key = wallEdgeKey({ roomId: room.id, v1: a.id, v2: b.id })
+      edges.push({ a, b, dir: norm(sub(b, a)), mat: materialOf(own.get(key)) })
     }
   }
   if (!edges.some((e) => e.mat)) return null

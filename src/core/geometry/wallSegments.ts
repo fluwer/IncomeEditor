@@ -353,6 +353,50 @@ export function moveOutlineMaterialsToRooms(doc: ProjectDoc): void {
   }
 }
 
+// ─── Материал рёбер помещений с наследованием ─────────────────────────────
+
+/**
+ * Материал стены у каждого ребра помещения (ключ refKey). Свой материал ребра главнее.
+ * Ребро без своего куска стены — торец уступа, где меняется толщина стены: он не сторона ни одного
+ * участка и не грань массива, кистью его не выбрать. Такой торец берёт материал соседних рёбер той же
+ * комнаты (только их собственный, без цепочек), при разных — более длинного.
+ */
+export function edgeMaterials(
+  doc: ProjectDoc,
+  floor: number,
+  segments: WallSegment[],
+  masses: WallMass[],
+): Map<string, string> {
+  const owned = new Set<string>()
+  for (const seg of segments) for (const side of segmentSides(seg)) owned.add(refKey(side.edge))
+  for (const mass of masses) for (const e of mass.edges) owned.add(refKey(e))
+  const out = new Map<string, string>()
+  for (const room of roomsOnFloor(doc, floor)) {
+    if (room.kind !== 'room') continue
+    const vs = room.vertices
+    const n = vs.length
+    for (let i = 0; i < n; i++) {
+      const edge = edgeRefAt(room, i)
+      const own = wallMaterialOf(room, edge.v1, edge.v2)
+      if (own) {
+        out.set(refKey(edge), own)
+        continue
+      }
+      if (owned.has(refKey(edge))) continue
+      const neighbour = (j: number): [string | undefined, number] => [
+        wallMaterialOf(room, vs[j].id, vs[(j + 1) % n].id),
+        dist(vs[j], vs[(j + 1) % n]),
+      ]
+      const inherited = majority([neighbour((i + n - 1) % n), neighbour((i + 1) % n)])
+      if (inherited) out.set(refKey(edge), inherited)
+    }
+  }
+  return out
+}
+
+/** ключ ребра помещения в результате edgeMaterials */
+export const wallEdgeKey = (e: EdgeRef): string => refKey(e)
+
 // ─── Материал в точке (3D) ────────────────────────────────────────────────
 
 /** кусок стены с уже посчитанным материалом и рамкой — для частых запросов «какой материал здесь» */

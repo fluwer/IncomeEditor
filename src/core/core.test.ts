@@ -18,11 +18,13 @@ import { cutawayWalls } from './geometry/cutaway'
 import { wallLines, type WallLine } from './geometry/wallLines'
 import { densifyRings, wallPolygons } from './geometry/walls'
 import {
+  edgeMaterials,
   massMaterial,
   pieceMaterialAt,
   wallMasses,
   wallPieces,
   wallSegments,
+  wallEdgeKey,
   wallSideAt,
 } from './geometry/wallSegments'
 import { edgeKey, wallMaterialOf } from './roomMaterials'
@@ -1032,5 +1034,55 @@ describe('дробление контура стен для 3D', () => {
       { x: 4, y: 2 },
       { x: 0, y: 2 },
     ])
+  })
+})
+
+describe('материалы: торцы уступов стены', () => {
+  /** перегородка с уступом: толщина 0.2 м при x 0…2 и 0.4 м при x 2…6, торец уступа (2, 2.2)–(2, 2.4) */
+  function jog() {
+    const doc = createEmptyProject('p', 'Тест')
+    cmd.createRoom(doc, 1, rect(-0.1, -0.1, 6.2, 5.2))
+    cmd.createRoom(doc, 1, rect(0, 0, 6, 2))
+    const low = cmd.createRoom(doc, 1, [
+      { x: 0, y: 2.2 },
+      { x: 2, y: 2.2 },
+      { x: 2, y: 2.4 },
+      { x: 6, y: 2.4 },
+      { x: 6, y: 5 },
+      { x: 0, y: 5 },
+    ])
+    const i = low.vertices.findIndex((v, k) => v.x === 2 && low.vertices[(k + 1) % low.vertices.length].x === 2)
+    const n = low.vertices.length
+    const step = { roomId: low.id, v1: low.vertices[i].id, v2: low.vertices[(i + 1) % n].id }
+    const materialsOf = () => {
+      const segments = wallSegments(doc, 1)
+      return edgeMaterials(doc, 1, segments, wallMasses(doc, 1, segments))
+    }
+    return { doc, low, step, stepMaterial: () => materialsOf().get(wallEdgeKey(step)) }
+  }
+
+  it('торец уступа — не сторона участка и не грань массива', () => {
+    const { doc, step } = jog()
+    const key = wallEdgeKey(step)
+    const segments = wallSegments(doc, 1)
+    expect(segments.some((s) => wallEdgeKey(s.a) === key || wallEdgeKey(s.b) === key)).toBe(false)
+    expect(wallMasses(doc, 1, segments).some((m) => m.edges.some((e) => wallEdgeKey(e) === key))).toBe(false)
+  })
+
+  it('берёт материал соседних стен комнаты; при разных — более длинной', () => {
+    const { doc, stepMaterial } = jog()
+    expect(stepMaterial()).toBeUndefined()
+    cmd.paintWall(doc, 1, { x: 1, y: 2.15 }, 'brick')
+    expect(stepMaterial()).toBe('brick')
+    cmd.paintWall(doc, 1, { x: 4, y: 2.35 }, 'timber')
+    // соседи: 2 м кирпича и 4 м дерева
+    expect(stepMaterial()).toBe('timber')
+  })
+
+  it('свой материал торца главнее соседей', () => {
+    const { doc, low, step, stepMaterial } = jog()
+    cmd.paintWall(doc, 1, { x: 4, y: 2.35 }, 'timber')
+    low.wallMaterials = { ...low.wallMaterials, [edgeKey(step.v1, step.v2)]: 'concrete' }
+    expect(stepMaterial()).toBe('concrete')
   })
 })
