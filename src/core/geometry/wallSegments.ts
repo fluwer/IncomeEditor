@@ -1,7 +1,7 @@
 import polygonClipping, { type Polygon as ClipPolygon } from 'polygon-clipping'
 import type { EdgeRef, ProjectDoc, Vec2 } from '../model'
 import { findRoom, roomsOnFloor } from '../queries'
-import { edgeKey, wallMaterialOf } from '../roomMaterials'
+import { edgeKey, setWallMaterialKey, wallMaterialOf } from '../roomMaterials'
 import { edgeRefAt, MAX_WALL_THICKNESS } from './doors'
 import { area, bbox, outwardNormal, pointInPolygon } from './polygon'
 import { add, closestOnSegment, cross, dist, dot, lerp, mul, norm, sub } from './vec'
@@ -86,7 +86,8 @@ export function wallSegments(doc: ProjectDoc, floor: number): WallSegment[] {
   return out
 }
 
-const edgeMaterial = (doc: ProjectDoc, e: EdgeRef): string | undefined => {
+/** материал стены со стороны ребра помещения */
+export const edgeMaterial = (doc: ProjectDoc, e: EdgeRef): string | undefined => {
   const room = findRoom(doc, e.roomId)
   return room ? wallMaterialOf(room, e.v1, e.v2) : undefined
 }
@@ -224,56 +225,132 @@ export function massMaterial(doc: ProjectDoc, mass: WallMass, segments: WallSegm
   )
 }
 
-// ─── Стена под курсором ───────────────────────────────────────────────────
-
-export interface WallGroup {
-  /** рёбра, которые получат материал; у внутреннего стыка — пусто (он красится по соседям) */
-  edges: EdgeRef[]
-  /** что подсветить под кистью */
-  polygons: PolygonWithHoles[]
-}
+// ─── Сторона стены под курсором ───────────────────────────────────────────
 
 const refKey = (e: EdgeRef) => `${e.roomId}|${edgeKey(e.v1, e.v2)}`
 
-/**
- * Стена под точкой. Участок — вся стена, связанная с ним рёбрами: прямая стена коридора
- * или фасад красятся за один клик с обеих сторон. Массив — его собственные грани.
- * tolerance — точка может быть чуть мимо стены; попадание внутрь важнее близости.
- */
-export function wallGroupAt(doc: ProjectDoc, floor: number, p: Vec2, tolerance = 0): WallGroup | null {
-  const segs = wallSegments(doc, floor)
-  const masses = wallMasses(doc, floor, segs)
-  let hit: { seg: WallSegment } | { mass: WallMass } | null = null
-  let hitDist = tolerance
-  const consider = (d: number, h: NonNullable<typeof hit>) => {
-    if (d <= hitDist && !(d === hitDist && hit && hitDist === 0)) {
-      hit = h
-      hitDist = d
-    }
-  }
-  for (const seg of segs) consider(distToRings(p, [seg.quad]), { seg })
-  for (const mass of masses) consider(distToRings(p, mass.polygon), { mass })
-  const found = hit as { seg: WallSegment } | { mass: WallMass } | null
-  if (!found) return null
-  if ('mass' in found) return { edges: found.mass.edges, polygons: [found.mass.polygon] }
+/** сторона стены: ребро помещения и полоса стены у него (для подсветки и заливки) */
+export interface WallSide {
+  edge: EdgeRef
+  polygon: Vec2[]
+}
 
-  const start = found.seg
-  const edges = new Map<string, EdgeRef>([
-    [refKey(start.a), start.a],
-    [refKey(start.b), start.b],
-  ])
-  const group = new Set<WallSegment>([start])
-  for (let grew = true; grew; ) {
-    grew = false
-    for (const s of segs) {
-      if (group.has(s) || !(edges.has(refKey(s.a)) || edges.has(refKey(s.b)))) continue
-      group.add(s)
-      edges.set(refKey(s.a), s.a)
-      edges.set(refKey(s.b), s.b)
-      grew = true
+/**
+ * Стороны участка: у наружной стены одна — со стороны помещения, на всю толщину;
+ * у перегородки две — каждой комнате своя половина толщины.
+ */
+export function segmentSides(seg: WallSegment): WallSide[] {
+  const [a0, a1, b1, b0] = seg.quad
+  if (seg.exterior) return [{ edge: seg.a, polygon: seg.quad }]
+  const m0 = lerp(a0, b0, 0.5)
+  const m1 = lerp(a1, b1, 0.5)
+  return [
+    { edge: seg.a, polygon: [a0, a1, m1, m0] },
+    { edge: seg.b, polygon: [m0, m1, b1, b0] },
+  ]
+}
+
+export interface WallSideHit {
+  /** ребро помещения, которое получит материал */
+  edge: EdgeRef
+  /** что подсветить под кистью: полосы этой стороны стены и массивы с этой гранью */
+  polygons: PolygonWithHoles[]
+}
+
+/** кусок стены под точкой: попадание внутрь важнее близости, иначе ближайший в пределах допуска */
+function pieceAt(
+  p: Vec2,
+  segments: WallSegment[],
+  masses: WallMass[],
+  tolerance: number,
+): { seg: WallSegment } | { mass: WallMass } | null {
+  let found: { seg: WallSegment } | { mass: WallMass } | null = null
+  let foundDist = Infinity
+  const consider = (d: number, piece: { seg: WallSegment } | { mass: WallMass }) => {
+    if (d <= tolerance && d < foundDist) {
+      found = piece
+      foundDist = d
     }
   }
-  return { edges: [...edges.values()], polygons: [...group].map((s) => [s.quad]) }
+  for (const seg of segments) consider(distToRings(p, [seg.quad]), { seg })
+  for (const mass of masses) consider(distToRings(p, mass.polygon), { mass })
+  return found
+}
+
+/** расстояние от точки до ребра */
+function distToEdge(doc: ProjectDoc, e: EdgeRef, p: Vec2): number {
+  const room = findRoom(doc, e.roomId)
+  const a = room?.vertices.find((v) => v.id === e.v1)
+  const b = room?.vertices.find((v) => v.id === e.v2)
+  return a && b ? closestOnSegment(p, a, b).dist : Infinity
+}
+
+/**
+ * Сторона стены под точкой — материал стены со стороны одной комнаты. Решает кусок стены под курсором:
+ * у наружного участка — сторона комнаты, у перегородки — сторона, к которой ближе курсор,
+ * у массива — ближайшая из его граней-рёбер помещений. Угол или стык без своих граней — null:
+ * он окрашивается по соседям. tolerance — точка может быть чуть мимо стены.
+ */
+export function wallSideAt(
+  doc: ProjectDoc,
+  floor: number,
+  p: Vec2,
+  tolerance = 0,
+  segments = wallSegments(doc, floor),
+  masses = wallMasses(doc, floor, segments),
+): WallSideHit | null {
+  const piece = pieceAt(p, segments, masses, tolerance)
+  if (!piece) return null
+  let edge: EdgeRef | null = null
+  if ('seg' in piece) {
+    const { a, b, exterior } = piece.seg
+    edge = exterior || distToEdge(doc, a, p) <= distToEdge(doc, b, p) ? a : b
+  } else {
+    let best = Infinity
+    for (const e of piece.mass.edges) {
+      if (findRoom(doc, e.roomId)?.kind !== 'room') continue
+      const d = distToEdge(doc, e, p)
+      if (d < best) {
+        best = d
+        edge = e
+      }
+    }
+  }
+  if (!edge) return null
+  const key = refKey(edge)
+  const polygons: PolygonWithHoles[] = []
+  for (const seg of segments) {
+    for (const side of segmentSides(seg)) if (refKey(side.edge) === key) polygons.push([side.polygon])
+  }
+  for (const mass of masses) if (mass.edges.some((e) => refKey(e) === key)) polygons.push(mass.polygon)
+  return { edge, polygons }
+}
+
+/** точка в стене: в участке или массиве (с допуском) */
+export function inWall(p: Vec2, segments: WallSegment[], masses: WallMass[], tolerance: number): boolean {
+  return (
+    segments.some((s) => distToRings(p, [s.quad]) <= tolerance) ||
+    masses.some((m) => distToRings(p, m.polygon) <= tolerance)
+  )
+}
+
+/**
+ * Материалы стен живут только на рёбрах помещений. В ранних версиях кисть ставила материал и на рёбра
+ * холста (фасад): переносим его на рёбра комнат вдоль фасада, у которых своего нет, а с холста убираем.
+ */
+export function moveOutlineMaterialsToRooms(doc: ProjectDoc): void {
+  for (const outline of doc.rooms) {
+    if (outline.kind !== 'outline' || !outline.wallMaterials) continue
+    for (const seg of wallSegments(doc, outline.floor)) {
+      if (!seg.exterior || seg.b.roomId !== outline.id) continue
+      const material = wallMaterialOf(outline, seg.b.v1, seg.b.v2)
+      const room = findRoom(doc, seg.a.roomId)
+      if (material && room && !wallMaterialOf(room, seg.a.v1, seg.a.v2)) {
+        setWallMaterialKey(room, seg.a.v1, seg.a.v2, material)
+      }
+    }
+    delete outline.wallMaterials
+  }
 }
 
 // ─── Материал в точке (3D) ────────────────────────────────────────────────

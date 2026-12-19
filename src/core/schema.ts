@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { CATALOG } from './catalog'
 import type { ProjectDoc } from './model'
+import { moveOutlineMaterialsToRooms } from './geometry/wallSegments'
 import { pruneRoomMaterials } from './roomMaterials'
 
 const vec2 = z.object({ x: z.number(), y: z.number() })
@@ -121,6 +122,7 @@ export function parseProject(data: unknown): ProjectDoc {
     item.elevation ??= std?.elevation ?? 0
   }
   // материалы, которых больше нет в каталоге, и материалы пропавших рёбер не тянем дальше
+  moveOutlineMaterialsToRooms(doc as ProjectDoc)
   for (const room of doc.rooms) pruneRoomMaterials(room)
   return doc as ProjectDoc
 }

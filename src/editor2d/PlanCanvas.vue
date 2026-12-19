@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { CATALOG, catalogEntry, WATER_KIND_COLOR } from '../core/catalog'
 import { doorGeometry, openingClearances } from '../core/geometry/doors'
 import { wallPolygons } from '../core/geometry/walls'
-import { massMaterial, segmentMaterial, wallMasses, wallSegments } from '../core/geometry/wallSegments'
+import { edgeMaterial, massMaterial, segmentSides, wallMasses, wallSegments } from '../core/geometry/wallSegments'
 import type { PolygonWithHoles } from '../core/geometry/walls'
 import { findMaterial, MATERIALS } from '../core/materials'
 import { itemClearances } from '../core/geometry/itemClearances'
@@ -136,14 +136,21 @@ const floorMaterials = MATERIALS.filter((m) => m.surfaces.includes('floor'))
 const ringsPath = (poly: PolygonWithHoles) => poly.map((ring) => 'M' + ring.map((p) => `${p.x},${p.y}`).join('L') + 'Z').join(' ')
 
 /**
- * Стены с материалом: участки и куски вне них (углы, стыки, массивы) — штриховка материала
- * поверх общей, обрезанная по стенам (проёмы остаются). Углы и стыки берут материал соседей.
+ * Стены с материалом — штриховка материала поверх общей, обрезанная по стенам (проёмы остаются).
+ * У наружной стены полоса целиком по стороне комнаты, у перегородки — по половине на каждую комнату;
+ * углы и стыки берут материал соседей.
  */
 const wallFills = computed(() => {
   if (!editor.layers.textures || !hasRooms.value) return []
   const segments = wallSegments(doc.value, editor.floor)
   const fills = [
-    ...segments.map((seg, i) => ({ key: `s${i}`, d: ringsPath([seg.quad]), material: findMaterial(segmentMaterial(doc.value, seg)) })),
+    ...segments.flatMap((seg, i) =>
+      segmentSides(seg).map((side, j) => ({
+        key: `s${i}-${j}`,
+        d: ringsPath([side.polygon]),
+        material: findMaterial(edgeMaterial(doc.value, side.edge)),
+      })),
+    ),
     ...wallMasses(doc.value, editor.floor, segments).map((mass, i) => ({
       key: `m${i}`,
       d: ringsPath(mass.polygon),
@@ -467,7 +474,8 @@ const marquee = computed(() => {
 })
 
 const hint = computed(() => {
-  if (editor.brush) return 'Клик по стене — материал всей стены, клик в помещении — пол. ПКМ или Esc — убрать кисть'
+  if (editor.brush)
+    return 'Ведите кистью по стенам и полам: стена красится со стороны комнаты, пол — у помещения. Средняя кнопка — двигать план. ПКМ или Esc — убрать кисть'
   if (editor.mode === 'drawPolygon')
     return 'ЛКМ — поставить точку, ПКМ — убрать последнюю, клик по первой точке — сомкнуть контур'
   if (editor.mode === 'drawRect') return 'Растяните прямоугольник ЛКМ. ПКМ — удалить последний созданный'

@@ -15,7 +15,7 @@ import { offsetPolyline } from '../core/geometry/polyline'
 import { add, closestOnSegment, cross, dist, lerp, mul, norm, perp, sub } from '../core/geometry/vec'
 import { cutawayWalls, farEdgesOf } from '../core/geometry/cutaway'
 import { wallLines, type WallLine, type WallOpening } from '../core/geometry/wallLines'
-import { wallPolygons, type PolygonWithHoles } from '../core/geometry/walls'
+import { densifyRings, wallPolygons, type PolygonWithHoles } from '../core/geometry/walls'
 import {
   pieceMaterialAt,
   wallMasses,
@@ -603,8 +603,10 @@ export class Scene3D {
     } else {
       fullPolys = wallPolygons(doc, floor)
     }
-    extrude(fullPolys, height)
-    extrude(lowPolys, CUTAWAY_HEIGHT)
+    // фасад дробится по участкам: материал наружной грани у каждой комнаты за ней свой
+    const corners = skin ? segments.flatMap((s) => s.quad) : []
+    extrude(corners.length ? densifyRings(fullPolys, corners) : fullPolys, height)
+    extrude(corners.length ? densifyRings(lowPolys, corners) : lowPolys, CUTAWAY_HEIGHT)
     const fullOpenings: WallOpening[] = []
     const lowOpenings: WallOpening[] = []
     const outline = outlineOf(doc, floor)
@@ -792,22 +794,26 @@ function wallSkin(
     if (!mat) mats.set(m.key, (mat = surfaceMaterial(m, { roughness: 0.85 })))
     return mat
   }
-  const painted: { a: Vec2; b: Vec2; dir: Vec2; mat: THREE.Material }[] = []
+  // все рёбра помещений: грань на ребре берёт материал этой стороны стены (или никакого),
+  // а не соседней — у перегородки стороны красятся раздельно
+  const edges: { a: Vec2; b: Vec2; dir: Vec2; mat: THREE.Material | null }[] = []
   for (const room of roomsOnFloor(doc, floor)) {
+    if (room.kind !== 'room') continue
     const n = room.vertices.length
     for (let i = 0; i < n; i++) {
       const a = room.vertices[i]
       const b = room.vertices[(i + 1) % n]
-      const mat = materialOf(wallMaterialOf(room, a.id, b.id))
-      if (mat) painted.push({ a, b, dir: norm(sub(b, a)), mat })
+      edges.push({ a, b, dir: norm(sub(b, a)), mat: materialOf(wallMaterialOf(room, a.id, b.id)) })
     }
   }
-  if (!painted.length) return null
+  if (!edges.some((e) => e.mat)) return null
   // материал каждого куска считается один раз, а не на каждый треугольник
   const pieces = wallPieces(doc, segments, masses)
-  const skin: WallSkin = (c, dir) =>
-    painted.find((e) => Math.abs(cross(dir, e.dir)) < 0.05 && closestOnSegment(c, e.a, e.b).dist < ON_EDGE)?.mat ??
-    materialOf(pieceMaterialAt(pieces, c, ON_EDGE))
+  const skin: WallSkin = (c, dir) => {
+    const on = edges.find((e) => Math.abs(cross(dir, e.dir)) < 0.05 && closestOnSegment(c, e.a, e.b).dist < ON_EDGE)
+    // грани не на рёбрах помещений (фасад снаружи, откосы, грани массивов) — по куску стены
+    return on ? on.mat : materialOf(pieceMaterialAt(pieces, c, ON_EDGE))
+  }
   // материалы всех кусков создаются сразу: кэш не пополняется при пересборках
   for (const piece of pieces) materialOf(piece.material)
   return { skin, materials: [...mats.values()] }

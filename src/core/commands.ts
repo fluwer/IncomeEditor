@@ -15,7 +15,7 @@ import {
 } from './geometry/doors'
 import { openingHeightsError } from './geometry/openings'
 import { ensureClockwise, area } from './geometry/polygon'
-import { wallGroupAt } from './geometry/wallSegments'
+import { inWall, wallMasses, wallSegments, wallSideAt } from './geometry/wallSegments'
 import { newId } from './ids'
 import {
   WATER_KINDS,
@@ -44,7 +44,7 @@ import {
   roomsOnFloor,
   uniqueRoomName,
 } from './queries'
-import { edgeKey, pruneRoomMaterials, setWallMaterialKey, wallMaterialOf } from './roomMaterials'
+import { pruneRoomMaterials, setWallMaterialKey, wallMaterialOf } from './roomMaterials'
 
 export class UserError extends Error {}
 
@@ -196,7 +196,7 @@ export function finalizeGeometry(doc: ProjectDoc, roomIds: Id[]): number {
 /** допуск кисти: клик чуть мимо полосы стены (в углу, у проёма) всё равно попадает в стену, м */
 export const WALL_PICK_TOLERANCE = 0.05
 
-/** Кисть по стене: материал получает вся стена под точкой, с обеих сторон. null — снять материал */
+/** Кисть по стене: материал получает сторона стены у комнаты под точкой. null — снять материал */
 export function paintWall(
   doc: ProjectDoc,
   floor: number,
@@ -205,12 +205,12 @@ export function paintWall(
   tolerance = WALL_PICK_TOLERANCE,
 ): void {
   if (material !== null && !materialFits(material, 'wall')) fail('Этот материал не для стен')
-  const group = wallGroupAt(doc, floor, p, tolerance) ?? fail('Здесь нет стены')
-  if (!group.edges.length) fail('Угол окрашивается по соседним стенам')
-  for (const e of group.edges) {
-    const room = findRoom(doc, e.roomId)
-    if (room) setWallMaterialKey(room, e.v1, e.v2, material)
-  }
+  const segments = wallSegments(doc, floor)
+  const masses = wallMasses(doc, floor, segments)
+  const side = wallSideAt(doc, floor, p, tolerance, segments, masses)
+  if (!side) fail(inWall(p, segments, masses, tolerance) ? 'Угол окрашивается по соседним стенам' : 'Здесь нет стены')
+  const room = findRoom(doc, side!.edge.roomId) ?? fail('Помещение не найдено')
+  setWallMaterialKey(room, side!.edge.v1, side!.edge.v2, material)
 }
 
 /** null — снять материал */
@@ -228,27 +228,15 @@ export function setFloorMaterial(doc: ProjectDoc, roomId: Id, material: string |
 /** Холст можно скопировать на другой этаж */
 export function pasteOutline(doc: ProjectDoc, floor: number, source: Room): Room {
   if (outlineOf(doc, floor)) fail('На этаже уже есть холст')
-  const ids = new Map(source.vertices.map((v) => [v.id, newId()]))
   const room: Room = {
     ...clone(source),
     id: newId(),
     floor,
     kind: 'outline',
     name: `Холст этажа ${floor}`,
-    vertices: source.vertices.map((v) => ({ id: ids.get(v.id)!, x: v.x, y: v.y })),
+    vertices: source.vertices.map((v) => ({ id: newId(), x: v.x, y: v.y })),
   }
-  // материалы фасада переезжают на рёбра копии
-  if (source.wallMaterials) {
-    room.wallMaterials = {}
-    const n = source.vertices.length
-    for (let i = 0; i < n; i++) {
-      const a = source.vertices[i].id
-      const b = source.vertices[(i + 1) % n].id
-      const material = source.wallMaterials[edgeKey(a, b)]
-      if (material) room.wallMaterials[edgeKey(ids.get(a)!, ids.get(b)!)] = material
-    }
-    pruneRoomMaterials(room)
-  }
+  delete room.wallMaterials
   doc.rooms.push(room)
   return room
 }

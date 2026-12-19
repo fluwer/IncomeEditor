@@ -1,6 +1,6 @@
-// Материалы стен и пола в помещении. Стена хранится на рёбрах: у каждого ребра помещения и холста —
-// материал стены за ним. Ключ ребра — неупорядоченная пара id вершин: обход может развернуться
-// (ensureClockwise), а пара от этого не меняется.
+// Материалы стен и пола в помещении. Стена хранится на рёбрах помещения: у каждого ребра —
+// материал стены с этой стороны (у холста материалов нет). Ключ ребра — неупорядоченная пара id вершин:
+// обход может развернуться (ensureClockwise), а пара от этого не меняется.
 
 import { findMaterial, materialFits } from './materials'
 import type { Id, Room } from './model'
@@ -24,6 +24,8 @@ export function setWallMaterialKey(room: Room, v1: Id, v2: Id, material: string 
 /** убрать материалы рёбер, которых больше нет, и ключи, которых нет в каталоге */
 export function pruneRoomMaterials(room: Room): void {
   if (room.floorMaterial !== undefined && !materialFits(room.floorMaterial, 'floor')) delete room.floorMaterial
+  // у холста материалов нет: стена красится со стороны помещения
+  if (room.kind === 'outline') delete room.wallMaterials
   if (!room.wallMaterials) return
   const n = room.vertices.length
   const edges = new Set<string>()

@@ -1,19 +1,19 @@
 // Обработка ввода в 2D-редакторе: инструменты, режимы, перетаскивания, контекстные меню.
 // Порт логики GeneralController / CameraUser / Endpoint / SelectTool из Unity-версии.
 
-import { onBeforeUnmount, onMounted, reactive, type Ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, toRaw, type Ref } from 'vue'
 import * as cmd from '../core/commands'
 import { findDoorPlacement, minOpeningWidth, resizeDoorFromEnd, type DoorPlacement } from '../core/geometry/doors'
 import { bbox, centroid } from '../core/geometry/polygon'
 import { alignToPoints, snapToGrid } from '../core/geometry/snap'
-import { wallGroupAt } from '../core/geometry/wallSegments'
+import { inWall, wallMasses, wallSegments, wallSideAt } from '../core/geometry/wallSegments'
 import type { PolygonWithHoles } from '../core/geometry/walls'
 import { closestOnSegment, dist, sub } from '../core/geometry/vec'
 import { FLOOR_COUNT, type Id, type Vec2 } from '../core/model'
 import { materialFits } from '../core/materials'
 import { pipePath } from '../core/pipes/routing'
 import { findItem, findPipe, findRoom, outlineOf, roomAt, roomsOnFloor } from '../core/queries'
-import { wallMaterialOf } from '../core/roomMaterials'
+import { edgeKey, wallMaterialOf } from '../core/roomMaterials'
 import { ERASER, useEditorStore, type Tool } from '../stores/editor'
 import { useProjectStore } from '../stores/project'
 import { notify } from '../ui/notify'
@@ -58,8 +58,7 @@ type Hit =
   | null
 
 type Drag =
-  /** brush — нажали кистью: без сдвига это мазок, со сдвигом — просто панорама */
-  | { kind: 'pan'; lastX: number; lastY: number; brush?: boolean }
+  | { kind: 'pan'; lastX: number; lastY: number }
   | { kind: 'vertex'; room: Id; vid: Id }
   | { kind: 'edge'; room: Id; ids: [Id, Id]; orig: [Vec2, Vec2]; start: Vec2 }
   | { kind: 'rooms'; ids: Id[]; start: Vec2; applied: Vec2 }
@@ -71,12 +70,17 @@ type Drag =
   /** id = null — черновик; width — ширина на начало перетаскивания (к ней возвращаемся на длинной стене) */
   | { kind: 'doorMove'; id: Id | null; width: number }
   | { kind: 'doorResize'; id: Id | null; end: -1 | 1 }
+  /** мазок кистью: last — последняя покрашенная цель (сторона стены или пол), painted — было ли что красить */
+  | { kind: 'brush'; last: string | null; painted: boolean }
 
-/** что покрасит кисть под курсором; same — там уже этот материал; joint — стык, он красится по соседям */
+/**
+ * Что покрасит кисть под курсором: сторона стены у комнаты или пол. key — цель (мазок не красит её дважды),
+ * same — там уже этот материал; joint — угол или стык, он красится по соседним стенам.
+ */
 export type BrushTarget =
-  | { kind: 'wall'; polygons: PolygonWithHoles[]; same: boolean }
+  | { kind: 'wall'; key: string; polygons: PolygonWithHoles[]; same: boolean }
   | { kind: 'joint'; polygons: PolygonWithHoles[]; same: true }
-  | { kind: 'floor'; roomId: Id; same: boolean }
+  | { kind: 'floor'; key: string; roomId: Id; same: boolean }
   | null
 
 export interface ItemPreview {
@@ -163,41 +167,56 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     const brush = editor.brush
     if (!brush) return null
     const material = brushMaterial()
+    // сырой документ: геометрия стен по прокси Vue в разы медленнее, а считается на каждом движении
+    const raw = toRaw(doc())
     if (brush === ERASER || materialFits(brush, 'wall')) {
-      const group = wallGroupAt(doc(), editor.floor, p, brushTolerance())
-      if (group && !group.edges.length) return { kind: 'joint', polygons: group.polygons, same: true }
-      if (group) {
-        const same = group.edges.every((e) => {
-          const room = findRoom(doc(), e.roomId)
-          return !!room && (wallMaterialOf(room, e.v1, e.v2) ?? null) === material
-        })
-        return { kind: 'wall', polygons: group.polygons, same }
+      const segments = wallSegments(raw, editor.floor)
+      const masses = wallMasses(raw, editor.floor, segments)
+      const side = wallSideAt(raw, editor.floor, p, brushTolerance(), segments, masses)
+      if (side) {
+        const room = findRoom(raw, side.edge.roomId)
+        const same = !!room && (wallMaterialOf(room, side.edge.v1, side.edge.v2) ?? null) === material
+        const key = `wall|${side.edge.roomId}|${edgeKey(side.edge.v1, side.edge.v2)}`
+        return { kind: 'wall', key, polygons: side.polygons, same }
       }
+      if (inWall(p, segments, masses, brushTolerance())) return { kind: 'joint', polygons: [], same: true }
     }
     if (brush === ERASER || materialFits(brush, 'floor')) {
-      const room = roomAt(doc(), editor.floor, p)
-      if (room?.kind === 'room') return { kind: 'floor', roomId: room.id, same: (room.floorMaterial ?? null) === material }
+      const room = roomAt(raw, editor.floor, p)
+      if (room?.kind === 'room') {
+        return { kind: 'floor', key: `floor|${room.id}`, roomId: room.id, same: (room.floorMaterial ?? null) === material }
+      }
     }
     return null
   }
 
-  function applyBrush(p: Vec2) {
+  /** почему клик кистью ничего не покрасил */
+  function brushMiss(target: BrushTarget) {
     const brush = editor.brush
     if (!brush) return
+    if (target?.kind === 'joint') return notify.info('Угол окрашивается по соседним стенам')
+    const wall = brush === ERASER || materialFits(brush, 'wall')
+    const floor = brush === ERASER || materialFits(brush, 'floor')
+    notify.warning(
+      wall && floor ? 'Кликните по стене или внутри помещения' : wall ? 'Кликните по стене' : 'Кликните внутри помещения',
+    )
+  }
+
+  /**
+   * Шаг мазка: красит цель под точкой, если мазок её ещё не красил. Весь мазок — одна запись в истории
+   * (begin в onPointerDown, commit в onPointerUp).
+   */
+  function strokeAt(d: Extract<Drag, { kind: 'brush' }>, p: Vec2) {
     const target = brushTarget(p)
-    if (!target) {
-      const wall = brush === ERASER || materialFits(brush, 'wall')
-      const floor = brush === ERASER || materialFits(brush, 'floor')
-      return notify.warning(
-        wall && floor ? 'Кликните по стене или внутри помещения' : wall ? 'Кликните по стене' : 'Кликните внутри помещения',
-      )
-    }
-    if (target.kind === 'joint') return notify.info('Угол окрашивается по соседним стенам')
+    overlay.brush = target
+    if (!target || target.kind === 'joint' || target.key === d.last) return
+    d.last = target.key
+    d.painted = true
     if (target.same) return
     const material = brushMaterial()
     const floor = editor.floor
-    if (target.kind === 'wall') project.run((d) => cmd.paintWall(d, floor, p, material, brushTolerance()))
-    else project.run((d) => cmd.setFloorMaterial(d, target.roomId, material))
+    if (target.kind === 'wall') project.live((doc) => cmd.paintWall(doc, floor, p, material, brushTolerance()))
+    else project.live((doc) => cmd.setFloorMaterial(doc, target.roomId, material))
     overlay.brush = brushTarget(p)
   }
 
@@ -480,9 +499,13 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
       return
     }
 
-    // кисть материала: клик красит (на отпускании), перетаскивание двигает план
+    // кисть материала: клик или протягивание красит всё, над чем прошёл курсор; план — средней кнопкой
     if (editor.brush) {
-      if (e.button === 0) drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY, brush: true }
+      if (e.button !== 0) return
+      project.begin()
+      const stroke: Drag = { kind: 'brush', last: null, painted: false }
+      drag = stroke
+      strokeAt(stroke, p)
       return
     }
 
@@ -644,6 +667,9 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     if (!drag) return
     const d = drag
     switch (d.kind) {
+      case 'brush':
+        strokeAt(d, p)
+        return
       case 'pan':
         editor.camera.x -= (e.clientX - d.lastX) / editor.camera.zoom
         editor.camera.y -= (e.clientY - d.lastY) / editor.camera.zoom
@@ -733,8 +759,10 @@ export function useCanvasController(svg: Ref<SVGSVGElement | null>) {
     if (svg.value?.hasPointerCapture(e.pointerId)) svg.value.releasePointerCapture(e.pointerId)
     if (!d) return
     switch (d.kind) {
-      case 'pan':
-        if (d.brush && Math.hypot(e.clientX - downScreen.x, e.clientY - downScreen.y) <= 3) applyBrush(toWorld(e))
+      case 'brush':
+        project.commit()
+        // одиночный клик мимо цели — подсказать, куда кликать; при протягивании пропуски молчат
+        if (!d.painted && Math.hypot(e.clientX - downScreen.x, e.clientY - downScreen.y) <= 3) brushMiss(brushTarget(toWorld(e)))
         return
       case 'vertex':
       case 'edge':

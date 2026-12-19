@@ -34,6 +34,44 @@ export function wallMultiPolygon(doc: ProjectDoc, floor: number): MultiPolygon {
 }
 
 /**
+ * Кольца с добавленными вершинами в точках, которые лежат на их рёбрах (допуск tolerance).
+ * Нужно 3D: у фасада одно длинное ребро холста, а материал у каждой комнаты за ним свой —
+ * после дробления у каждого куска фасада своя боковая грань.
+ */
+export function densifyRings(polys: PolygonWithHoles[], points: Vec2[], tolerance = 1e-4): PolygonWithHoles[] {
+  return polys.map((poly) =>
+    poly.map((ring) => {
+      const out: Vec2[] = []
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i]
+        const b = ring[(i + 1) % ring.length]
+        out.push(a)
+        const dx = b.x - a.x
+        const dy = b.y - a.y
+        const l2 = dx * dx + dy * dy
+        if (l2 < 1e-12) continue
+        const inner: { t: number; p: Vec2 }[] = []
+        for (const p of points) {
+          const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2
+          if (t <= 1e-6 || t >= 1 - 1e-6) continue
+          const qx = a.x + dx * t
+          const qy = a.y + dy * t
+          if (Math.hypot(p.x - qx, p.y - qy) > tolerance) continue
+          inner.push({ t, p: { x: qx, y: qy } })
+        }
+        inner.sort((u, v) => u.t - v.t)
+        for (const { p } of inner) {
+          const last = out[out.length - 1]
+          const fresh = Math.hypot(p.x - last.x, p.y - last.y) > tolerance && Math.hypot(p.x - b.x, p.y - b.y) > tolerance
+          if (fresh) out.push(p)
+        }
+      }
+      return out
+    }),
+  )
+}
+
+/**
  * Стены этажа = холст минус объединение комнат и дверных проёмов.
  * Проёмы перекрывают зазор между комнатами, поэтому в стене получается вырез.
  */
