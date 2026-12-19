@@ -84,7 +84,7 @@ export function nearestEdge(p: Vec2, pts: Vec2[]): EdgeHit | null {
 }
 
 /**
- * Расстояние вдоль луча origin + t·dir (dir — единичный) до ближайшего ребра контура,
+ * Расстояние вдоль луча origin + t*dir (dir — единичный) до ближайшего ребра контура,
  * или null, если луч контур не пересекает.
  */
 export function rayHit(origin: Vec2, dir: Vec2, pts: Vec2[]): number | null {

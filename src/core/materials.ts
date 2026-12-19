@@ -10,7 +10,7 @@ export interface Material {
   key: string
   name: string
   surfaces: Surface[]
-  /** теплопроводность λ, Вт/(м·К), справочно (СП 50.13330, условия эксплуатации Б) — уточняется при расчёте */
+  /** теплопроводность λ, Вт/(м*К), справочно (СП 50.13330, условия эксплуатации Б) — уточняется при расчёте */
   conductivity: number
   /** файл текстуры в public/textures */
   texture: string

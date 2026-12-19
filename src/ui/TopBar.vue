@@ -37,7 +37,7 @@ function setView(v: '2d' | '3d' | null) {
 }
 
 const fullscreenLabel = computed(() =>
-  isFullscreen.value ? 'Выйти из полного экрана · удерживайте Esc' : 'Полный экран',
+  isFullscreen.value ? 'Выйти из полного экрана (удерживайте Esc)' : 'Полный экран',
 )
 </script>
 

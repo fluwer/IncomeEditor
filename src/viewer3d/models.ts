@@ -42,7 +42,7 @@ export function loadModel(file: string, rotationDeg: number): Promise<THREE.Grou
  * В Unity-префабах модель стоит с углами Эйлера (0, 180, θ), импорт OBJ в Unity зеркалит X,
  * а план там лежит в плоскости XY с высотой по −Z. Если свести всё это к нашему плану
  * (x вправо, y вниз, высота вверх), получаем:
- *   план x = x·cosθ + y·sinθ,   план y = x·sinθ − y·cosθ,   высота = z
+ *   план x = x*cosθ + y*sinθ,   план y = x*sinθ − y*cosθ,   высота = z
  * В three.js сцена — (план x, высота, план y). Определитель матрицы равен 1, так что зеркала нет.
  */
 function objToScene(rotationDeg: number): THREE.Matrix4 {

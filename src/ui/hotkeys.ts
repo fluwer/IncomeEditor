@@ -22,5 +22,5 @@ export const HOTKEYS = {
 
 export type HotkeyAction = keyof typeof HOTKEYS
 
-/** «Выбор · V» — подсказка для кнопки-иконки */
-export const withKey = (label: string, action: HotkeyAction): string => `${label} · ${HOTKEYS[action]}`
+/** «Выбор (V)» — подсказка для кнопки-иконки */
+export const withKey = (label: string, action: HotkeyAction): string => `${label} (${HOTKEYS[action]})`

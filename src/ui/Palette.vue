@@ -33,7 +33,6 @@ function toggleBrush(key: string) {
 
 const wallMaterials = materialsFor('wall')
 const floorMaterials = materialsFor('floor')
-const materialTip = (m: Material) => `${m.name}, λ = ${m.conductivity} Вт/(м·К)`
 const swatchStyle = (m: Material) => ({
   backgroundColor: tokenVar(m.colorToken),
   backgroundImage: `url(${publicUrl(m.texture)})`,
@@ -102,7 +101,6 @@ const stubs = [
           <button
             v-for="m in wallMaterials"
             :key="m.key"
-            v-tooltip.bottom="materialTip(m)"
             type="button"
             class="tile tile--brush"
             :class="{ 'tile--active': editor.brush === m.key }"
@@ -119,7 +117,6 @@ const stubs = [
           <button
             v-for="m in floorMaterials"
             :key="m.key"
-            v-tooltip.bottom="materialTip(m)"
             type="button"
             class="tile tile--brush"
             :class="{ 'tile--active': editor.brush === m.key }"
